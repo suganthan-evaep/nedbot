@@ -4,11 +4,8 @@ import path from "node:path";
 export const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
 
 export type ChannelName = "cli" | "telegram";
-export type ProviderName = "gemini";
-
 export interface Config {
-  llmProvider: ProviderName;
-  gemini: { apiKey: string; model: string };
+  anthropic: { apiKey: string; model: string; maxTokens: number };
   channel: ChannelName;
   telegram?: { botToken: string; allowedChatId: number };
   /** Real (symlink-resolved) absolute paths of the granted folders. */
@@ -37,19 +34,19 @@ export function loadConfig(): Config {
     return value;
   };
 
-  // --- LLM provider ---
-  const llmProvider = (env("LLM_PROVIDER") || "gemini").toLowerCase();
-  if (llmProvider !== "gemini") {
-    problems.push(
-      `LLM_PROVIDER="${llmProvider}" is not supported yet. Supported: gemini.`,
-    );
+  // --- LLM (Anthropic Claude) ---
+  const maxTokensRaw = env("ANTHROPIC_MAX_TOKENS") || "4096";
+  const maxTokens = Number(maxTokensRaw);
+  if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) {
+    problems.push(`ANTHROPIC_MAX_TOKENS must be a positive whole number (got "${maxTokensRaw}").`);
   }
-  const gemini = {
+  const anthropic = {
     apiKey: need(
-      "GEMINI_API_KEY",
-      "Create a free key at https://aistudio.google.com/apikey and put it in .env.",
+      "ANTHROPIC_API_KEY",
+      "Create a key at https://platform.claude.com/settings/keys and put it in .env.",
     ),
-    model: need("GEMINI_MODEL", "Example: GEMINI_MODEL=gemini-3.8-flash"),
+    model: env("ANTHROPIC_MODEL") || "claude-sonnet-5-5",
+    maxTokens,
   };
 
   // --- Channel ---
@@ -108,13 +105,12 @@ export function loadConfig(): Config {
   }
 
   return {
-    llmProvider: llmProvider as ProviderName,
-    gemini,
+    anthropic,
     channel: channel as ChannelName,
     telegram,
     allowedFolders,
     maxSteps: 10,
     powershellExe: env("POWERSHELL_EXE") || "powershell.exe",
-    secrets: [gemini.apiKey, telegram?.botToken ?? ""].filter((s) => s.length >= 8),
+    secrets: [anthropic.apiKey, telegram?.botToken ?? ""].filter((s) => s.length >= 8),
   };
 }

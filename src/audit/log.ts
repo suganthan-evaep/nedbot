@@ -22,6 +22,7 @@ export function redact(text: string): string {
 export type AuditEvent =
   | "startup"
   | "request"
+  | "llm_call"
   | "llm_response"
   | "tool_proposed"
   | "policy_decision"

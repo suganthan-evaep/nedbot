@@ -1,6 +1,6 @@
 /**
- * Provider-neutral types. The agent loop only speaks these; each provider
- * (Gemini today, Claude later) translates to and from its own SDK format.
+ * Provider-neutral types. The agent loop only speaks these; the provider
+ * (src/llm/anthropic.ts) translates to and from its own SDK format.
  */
 
 export interface JsonSchemaProperty {
@@ -43,7 +43,7 @@ export type Message =
       toolCalls: ToolCall[];
       /**
        * The provider's original message, replayed as-is on the next turn.
-       * Some providers need this (e.g. Gemini thought signatures).
+       * Claude needs this so its thinking blocks are replayed unchanged.
        */
       raw?: unknown;
     }

@@ -4,19 +4,10 @@ import { CliChannel } from "./channels/cli.ts";
 import { TelegramChannel } from "./channels/telegram.ts";
 import type { Channel } from "./channels/types.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
-import { GeminiProvider } from "./llm/gemini.ts";
-import type { LLMProvider } from "./llm/types.ts";
+import { AnthropicProvider } from "./llm/anthropic.ts";
 import { listFilesTool, readFileTool } from "./tools/files.ts";
 import { runPowershellTool } from "./tools/powershell.ts";
 import { ToolRegistry } from "./tools/registry.ts";
-
-function createProvider(config: Config): LLMProvider {
-  switch (config.llmProvider) {
-    case "gemini":
-      return new GeminiProvider(config.gemini.apiKey, config.gemini.model);
-    // Later: case "anthropic": return new ClaudeProvider(...)
-  }
-}
 
 function createChannel(config: Config): Channel {
   switch (config.channel) {
@@ -39,7 +30,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   setSecrets(config.secrets);
 
-  const llm = createProvider(config);
+  const llm = new AnthropicProvider(config.anthropic);
   const registry = createRegistry(config);
   const channel = createChannel(config);
   const agent = new Agent(llm, registry, config.allowedFolders, config.maxSteps);

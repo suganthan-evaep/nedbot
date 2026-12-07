@@ -5,7 +5,7 @@ A personal AI assistant that runs on your Windows laptop and takes commands from
 **Core rule:** the LLM only plans and *proposes* tool calls. The local orchestrator decides whether each call runs, asks you for approval when needed, executes it, and logs it.
 
 ```
-you ──► channel (cli | telegram) ──► agent loop ──► LLM (Gemini) proposes tool calls
+you ──► channel (cli | telegram) ──► agent loop ──► LLM (Claude) proposes tool calls
                                          │
                                          ▼
                                   policy.executeToolCall
@@ -27,13 +27,13 @@ Copy-Item .env.example .env
 
 Then fill in `.env` as described below.
 
-### 1. Get a Gemini API key (free)
+### 1. Get an Anthropic API key
 
-1. Go to https://aistudio.google.com/apikey and sign in with a Google account.
-2. Click **Create API key** and copy it.
-3. In `.env`, set `GEMINI_API_KEY=<your key>`. Keep `GEMINI_MODEL=gemini-3.8-flash`, or set another free-tier model that supports function calling.
-
-Note: on the free tier Google may use your prompts to improve its products, and requests are rate-limited.
+1. Go to https://platform.claude.com/settings/keys, sign in to the Claude Console, and click **Create Key**.
+2. In `.env`, set `ANTHROPIC_API_KEY=<your key>`. API usage is billed to that Console account.
+3. Optional settings:
+   - `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`)
+   - `ANTHROPIC_MAX_TOKENS` (default `4096`): the longest reply per model call
 
 ### 2. Choose granted folders
 
@@ -50,9 +50,7 @@ ALLOWED_FOLDERS=C:\Users\you\Documents\assistant-sandbox
 `.env`:
 
 ```
-LLM_PROVIDER=gemini
-GEMINI_API_KEY=<your key>
-GEMINI_MODEL=gemini-3.8-flash
+ANTHROPIC_API_KEY=<your key>
 CHANNEL=cli
 ALLOWED_FOLDERS=C:\Users\you\Documents\assistant-sandbox
 ```
@@ -98,7 +96,7 @@ TELEGRAM_BOT_TOKEN=<token from BotFather>
 TELEGRAM_ALLOWED_CHAT_ID=<your chat id>
 ```
 
-(plus the Gemini and folder settings above)
+(plus the Anthropic and folder settings above)
 
 ```powershell
 npm start
@@ -116,7 +114,7 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 |---|---|
 | `src/agent/loop.ts` | Tool-use loop. Calls the model until it gives a final answer, capped at 10 steps per request. |
 | `src/llm/types.ts` | `LLMProvider` interface and provider-neutral message types. |
-| `src/llm/gemini.ts` | Gemini implementation (`@google/genai`). |
+| `src/llm/anthropic.ts` | Claude implementation (`@anthropic-ai/sdk`): tool mapping, prompt caching, retries, error messages. |
 | `src/channels/types.ts` | `Channel` interface: `receive`, `sendReply`, `requestApproval`. |
 | `src/channels/cli.ts`, `telegram.ts` | Terminal and Telegram (grammY) channels. |
 | `src/tools/registry.ts` | Tool registry. Every tool has a risk label: `read`, `write`, `send` or `delete`. |
@@ -130,6 +128,7 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 Each line in `logs/audit.jsonl` is one JSON event:
 
 - `request`
+- `llm_call`: model, stop reason, input/output tokens and cache tokens for each API call
 - `llm_response`
 - `tool_proposed`
 - `policy_decision`
@@ -141,11 +140,12 @@ Each line in `logs/audit.jsonl` is one JSON event:
 
 The API key and bot token are replaced with `[REDACTED]` wherever they appear, including in file contents a tool read.
 
-### Adding Claude later
+### Claude API behaviour
 
-1. Implement `LLMProvider` in `src/llm/anthropic.ts`. Map `Message` and `ToolSpec` to the Anthropic Messages API.
-2. Add `"anthropic"` to the provider check in `src/config.ts` (and its API key setting).
-3. Add a case in `createProvider` in `src/index.ts`.
-4. Set `LLM_PROVIDER=anthropic` in `.env`.
+- **Tools.** The registry's tools are sent as Anthropic tool definitions. When Claude asks for several tools in one turn, every call goes through the policy gate in order, and all results go back in one message. The loop stops when Claude ends its turn (`end_turn`) or after 10 steps.
+- **Prompt caching.** Cache breakpoints sit on the tool definitions, the system prompt and the latest message, so the repeated part of each request is billed at the cache rate. Check `cacheReadInputTokens` in `llm_call` events.
+- **Retries.** The SDK retries 429 (rate limit), 529 (overloaded) and other 5xx and network errors up to 4 times, with exponential backoff. A bad key (401) or an invalid request (400) fails at once, with a clear message.
+- **Refusals.** If Claude's safety classifier declines a request, the API retries it on a fallback model (`fallbacks: "default"`). `llm_call` then shows that model.
+- **Thinking.** Claude's thinking blocks are replayed unchanged on later turns. If old turns are trimmed, the API drops the thinking blocks they affect instead of rejecting the request.
 
-The agent loop, policy, tools and channels stay unchanged.
+To use a different provider, implement `LLMProvider` (in `src/llm/types.ts`). The agent loop, policy, tools and channels don't depend on the provider.
