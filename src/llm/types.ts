@@ -4,8 +4,10 @@
  */
 
 export interface JsonSchemaProperty {
-  type: "string" | "number" | "integer" | "boolean";
-  description: string;
+  type?: "string" | "number" | "integer" | "boolean" | "array" | "object";
+  description?: string;
+  /** Other JSON Schema keywords (enum, items, ...) are passed through to the model as-is. */
+  [keyword: string]: unknown;
 }
 
 export interface JsonSchemaObject {

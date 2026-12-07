@@ -1,0 +1,52 @@
+/**
+ * Risk labels for MCP tools, keyed by "<server>__<tool>".
+ *
+ *   read      runs without asking
+ *   interact  needs approval for each call
+ *   blocked   never runs
+ *
+ * Any tool NOT listed here is blocked, and a warning names it at startup. So when a
+ * server update adds tools, nothing new runs until it gets a label here.
+ * Run `npm run mcp:list` to see what each server reports.
+ *
+ * Playwright's `filename` argument (which writes files to disk) is never offered to the model.
+ */
+export type McpRisk = "read" | "interact" | "blocked";
+
+/** A fixed label, or one that depends on the call's arguments. */
+export type McpRule = McpRisk | ((args: Record<string, unknown>) => McpRisk);
+
+export const MCP_TOOL_POLICY: Record<string, McpRule> = {
+  // --- Playwright MCP (@playwright/mcp 0.0.86) ---------------------------------
+  // read
+  playwright__browser_navigate: "read",
+  playwright__browser_navigate_back: "read",
+  playwright__browser_snapshot: "read",
+  playwright__browser_find: "read",
+  playwright__browser_take_screenshot: "read",
+  playwright__browser_wait_for: "read",
+  playwright__browser_console_messages: "read",
+
+  // interact
+  playwright__browser_click: "interact",
+  playwright__browser_type: "interact",
+  playwright__browser_fill_form: "interact",
+  playwright__browser_select_option: "interact",
+  playwright__browser_press_key: "interact",
+  playwright__browser_hover: "interact",
+  playwright__browser_drag: "interact",
+  playwright__browser_handle_dialog: "interact",
+  // One tool for list / new / close / select: listing is read, the rest need approval.
+  playwright__browser_tabs: (args) => (args.action === "list" ? "read" : "interact"),
+
+  // blocked (listed explicitly so they don't warn at startup)
+  playwright__browser_evaluate: "blocked", // runs JavaScript in the page
+  playwright__browser_run_code_unsafe: "blocked", // runs arbitrary code in the server process
+  playwright__browser_file_upload: "blocked", // sends local files to a site
+  playwright__browser_drop: "blocked", // drops local files / data onto the page
+  playwright__browser_network_requests: "blocked", // can expose cookies and auth headers
+  playwright__browser_network_request: "blocked",
+  playwright__browser_close: "blocked",
+  playwright__browser_resize: "blocked",
+  playwright__browser_emulate_media: "blocked",
+};

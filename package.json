@@ -9,10 +9,14 @@
   },
   "scripts": {
     "start": "node src/index.ts",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "mcp:list": "node src/mcp/list-tools.ts",
+    "browser:login": "node src/mcp/browser-login.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@playwright/mcp": "0.0.86",
     "grammy": "^1.48.0"
   },
   "devDependencies": {

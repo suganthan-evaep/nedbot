@@ -1,0 +1,20 @@
+{
+  "servers": [
+    {
+      "name": "playwright",
+      "command": "npx",
+      "args": [
+        "--no-install",
+        "@playwright/mcp@0.0.86",
+        "--browser",
+        "${BROWSER:-chrome}",
+        "--user-data-dir",
+        "${BROWSER_PROFILE_DIR:-./browser-profile}",
+        "--output-dir",
+        "./browser-output"
+      ],
+      "env": {},
+      "enabled": true
+    }
+  ]
+}

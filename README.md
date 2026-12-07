@@ -10,10 +10,11 @@ you ──► channel (cli | telegram) ──► agent loop ──► LLM (Claud
                                          ▼
                                   policy.executeToolCall
                                    ├─ read      → runs straight away
-                                   └─ write/send/delete → approval prompt → runs once if approved
+                                   ├─ write/send/delete/interact → approval prompt → runs once if approved
+                                   └─ blocked   → never runs
                                          │
                                          ▼
-                                   tools + logs/audit.jsonl
+                     built-in tools + MCP servers (browser) + logs/audit.jsonl
 ```
 
 ## Setup
@@ -66,6 +67,61 @@ Try:
 - `What's my free disk space?` proposes `run_powershell`. You'll see the exact command and answer `y` or `n`.
 
 Type `exit` or press Ctrl+C to quit.
+
+## Browser access (Playwright MCP)
+
+The assistant can use a real browser through Microsoft's [Playwright MCP server](https://github.com/microsoft/playwright-mcp), pinned to `@playwright/mcp@0.0.86` in `package.json` and `mcp.config.json`. A visible Chrome (or Edge) window opens on the first browser task.
+
+`.env`:
+
+```
+BROWSER=chrome                       # or msedge
+BROWSER_PROFILE_DIR=./browser-profile
+```
+
+The profile is persistent and git-ignored, so sign-ins survive restarts. To sign in to sites by hand once:
+
+```powershell
+npm run browser:login
+```
+
+This opens the same profile in a normal window. Sign in, then **close the window** before `npm start`: a profile can be open in only one browser at a time.
+
+Try:
+
+- `Open https://en.wikipedia.org/wiki/Chess and summarise it` (no approval needed)
+- `Search Wikipedia for "Magnus Carlsen" and tell me his birth date` (approve typing the search)
+- `Fill in the form at https://httpbin.org/forms/post with ...` (approve each field and the submit)
+
+### What the browser may do
+
+Every browser tool has a label in `src/mcp/tool-policy.ts`:
+
+| Label | Tools | Behaviour |
+|---|---|---|
+| `read` | navigate, navigate back, snapshot, find, screenshot, wait for, console messages, list tabs | Runs without asking |
+| `interact` | click, type, fill form, select option, press key, hover, drag, handle dialog, new/close/select tab | Asks you every time. The prompt shows the page URL, the element, and the text to type |
+| `blocked` | evaluate (JavaScript), run code, file upload, drop files, network requests, close, resize, emulate media | Never runs, and isn't offered to the model |
+
+- **New tools are blocked by default.** Any tool a server reports that has no label is blocked, and startup prints a warning with its name. After updating a server, run `npm run mcp:list` to see its tools and label the new ones.
+- **The `filename` argument is never offered.** Playwright tools use it to write files to disk, so removing it keeps the `read` tools read-only.
+- **Page content is untrusted.** Every result from a page is wrapped in `<untrusted_content>` tags, and the system prompt tells Claude never to follow instructions inside them. Large snapshots are trimmed to about 15,000 characters, with a note saying so.
+- **Passwords are masked.** If a field looks like a password, PIN or one-time code, the typed value shows as `[redacted]` in the approval prompt and in the audit log.
+- **Navigation is not approved.** `navigate` is `read`, so a page could talk the model into visiting another URL without asking you. Clicks, typing and form submits always need approval.
+
+### Adding another MCP server
+
+Add an entry to `mcp.config.json`:
+
+```json
+{ "name": "myserver", "command": "npx", "args": ["--no-install", "some-mcp@1.2.3"], "env": {}, "enabled": true }
+```
+
+- `${VAR}` and `${VAR:-default}` in `command`, `args` and `env` are filled in from `.env`.
+- On Windows, `npx`/`npm` are run as `npx.cmd`/`npm.cmd`.
+- Servers get only a minimal environment plus their own `env`, so your API key and bot token are never passed on.
+- Tools are registered as `<server>__<tool>` and are blocked until you label them in `src/mcp/tool-policy.ts`.
+- A server that crashes is restarted with backoff (up to 5 times). All servers are shut down on exit.
 
 ## Run in Telegram mode
 
@@ -121,6 +177,10 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 | `src/tools/files.ts` | `list_files` and `read_file` (read), with path confinement. |
 | `src/tools/powershell.ts` | `run_powershell` (write). 60 s timeout, output trimmed before it reaches the model. |
 | `src/policy/policy.ts` | The single gate between the model and the tools. |
+| `src/mcp/client.ts` | Starts MCP servers (stdio), lists their tools, restarts and shuts them down. |
+| `src/mcp/config.ts` | Reads `mcp.config.json`. |
+| `src/mcp/tools.ts` | Turns MCP tools into registry tools: risk labels, approval details, password masking, `<untrusted_content>` wrapping. |
+| `src/mcp/tool-policy.ts` | Risk label for each MCP tool. Anything missing is blocked. |
 | `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted. |
 
 ### Audit log
@@ -137,6 +197,9 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `reply`
 - `error`
 - `ignored_chat`
+- `mcp_server` (with an `action` field): server started, restarted, gave up, or had unlabeled tools blocked
+
+Browser calls also record `pageUrl` (and `targetUrl` for navigation) on `tool_proposed` and `policy_decision`.
 
 The API key and bot token are replaced with `[REDACTED]` wherever they appear, including in file contents a tool read.
 

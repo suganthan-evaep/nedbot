@@ -4,6 +4,10 @@ import { CliChannel } from "./channels/cli.ts";
 import { TelegramChannel } from "./channels/telegram.ts";
 import type { Channel } from "./channels/types.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
+import { McpManager } from "./mcp/client.ts";
+import { loadMcpConfig } from "./mcp/config.ts";
+import { MCP_TOOL_POLICY } from "./mcp/tool-policy.ts";
+import { buildMcpTools } from "./mcp/tools.ts";
 import { AnthropicProvider } from "./llm/anthropic.ts";
 import { listFilesTool, readFileTool } from "./tools/files.ts";
 import { runPowershellTool } from "./tools/powershell.ts";
@@ -32,6 +36,27 @@ async function main(): Promise<void> {
 
   const llm = new AnthropicProvider(config.anthropic);
   const registry = createRegistry(config);
+
+  // MCP servers: their tools go through the same registry, policy and audit log.
+  const mcp = new McpManager(loadMcpConfig());
+  const { started, failed } = await mcp.startAll();
+  for (const f of failed) console.warn(`Warning: MCP server "${f.server}" did not start: ${f.error}`);
+  const { tools: mcpTools, unlabeled } = buildMcpTools(mcp, MCP_TOOL_POLICY);
+  for (const tool of mcpTools) registry.register(tool);
+  if (unlabeled.length > 0) {
+    console.warn(`Warning: blocked ${unlabeled.length} MCP tool(s) with no label in src/mcp/tool-policy.ts: ${unlabeled.join(", ")}`);
+    audit("mcp_server", { action: "unlabeled_tools_blocked", tools: unlabeled });
+  }
+
+  let shuttingDown = false;
+  const shutdown = async (code: number) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    await mcp.shutdown();
+    process.exit(code);
+  };
+  process.on("SIGINT", () => void shutdown(0));
+  process.on("SIGTERM", () => void shutdown(0));
   const channel = createChannel(config);
   const agent = new Agent(llm, registry, config.allowedFolders, config.maxSteps);
 
@@ -40,6 +65,7 @@ async function main(): Promise<void> {
     channel: channel.name,
     allowedFolders: config.allowedFolders,
     tools: registry.specs().map((t) => t.name),
+    mcpServers: started,
   });
   console.log(`Provider: ${llm.name} | Channel: ${channel.name}`);
   console.log(`Granted folders: ${config.allowedFolders.join("; ")}`);
@@ -56,6 +82,7 @@ async function main(): Promise<void> {
     audit("reply", { conversationId: message.conversationId, text: reply });
     await channel.sendReply(message.conversationId, reply);
   });
+  await shutdown(0);
 }
 
 main().catch((err) => {

@@ -1,6 +1,11 @@
 import type { ToolSpec, JsonSchemaObject } from "../llm/types.ts";
 
-export type RiskLabel = "read" | "write" | "send" | "delete";
+/**
+ * read            runs without asking
+ * write/send/delete/interact   needs approval for each call
+ * blocked         never runs (and isn't shown to the model)
+ */
+export type RiskLabel = "read" | "write" | "send" | "delete" | "interact" | "blocked";
 
 export type ToolArgs = Readonly<Record<string, unknown>>;
 
@@ -10,6 +15,14 @@ export interface Tool {
   risk: RiskLabel;
   parameters: JsonSchemaObject;
   run(args: ToolArgs): Promise<string>;
+  /** Risk for this particular call, when it depends on the arguments. Defaults to `risk`. */
+  riskFor?(args: ToolArgs): RiskLabel;
+  /** Extra lines for the approval prompt (page URL, element, typed text, ...). */
+  approvalDetails?(args: ToolArgs): string[];
+  /** Arguments as they may be logged or displayed, with secrets such as passwords masked. */
+  displayArgs?(args: ToolArgs): Record<string, unknown>;
+  /** Extra fields for this call's audit events (e.g. the page URL). */
+  auditContext?(args: ToolArgs): Record<string, unknown>;
 }
 
 /** Thrown by tools for expected failures (bad path, not found, ...). Sent back to the model. */
@@ -29,7 +42,7 @@ export class ToolRegistry {
 
   /** What the model gets to see. Risk labels stay local. */
   specs(): ToolSpec[] {
-    return [...this.tools.values()].map((t) => ({
+    return [...this.tools.values()].filter((t) => t.risk !== "blocked").map((t) => ({
       name: t.name,
       description: t.description,
       parameters: t.parameters,
@@ -49,11 +62,17 @@ export function validateArgs(schema: JsonSchemaObject, args: Record<string, unkn
     const prop = schema.properties[key];
     if (!prop) return `Unknown argument "${key}".`;
     const ok =
-      prop.type === "string" ? typeof value === "string"
+      prop.type === undefined ? true
+      : prop.type === "string" ? typeof value === "string"
       : prop.type === "boolean" ? typeof value === "boolean"
       : prop.type === "integer" ? Number.isInteger(value)
+      : prop.type === "array" ? Array.isArray(value)
+      : prop.type === "object" ? typeof value === "object" && value !== null && !Array.isArray(value)
       : typeof value === "number";
     if (!ok) return `Argument "${key}" must be of type ${prop.type}.`;
+    if (Array.isArray(prop.enum) && !prop.enum.includes(value)) {
+      return `Argument "${key}" must be one of: ${prop.enum.map((v) => JSON.stringify(v)).join(", ")}.`;
+    }
   }
   return null;
 }

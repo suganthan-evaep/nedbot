@@ -12,6 +12,11 @@ export function setSecrets(values: string[]): void {
   secrets = values.filter((v) => v.length > 0);
 }
 
+/** Add a secret found at runtime (e.g. a password typed into a web page). Short values are ignored. */
+export function addSecret(value: string): void {
+  if (value.length >= 4 && !secrets.includes(value)) secrets.push(value);
+}
+
 /** Replace every known secret value in a string with [REDACTED]. */
 export function redact(text: string): string {
   let out = text;
@@ -30,7 +35,8 @@ export type AuditEvent =
   | "tool_output"
   | "reply"
   | "error"
-  | "ignored_chat";
+  | "ignored_chat"
+  | "mcp_server";
 
 /** Append one event to logs/audit.jsonl. Synchronous so nothing is lost on crash. */
 export function audit(event: AuditEvent, data: Record<string, unknown>): void {

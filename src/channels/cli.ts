@@ -5,23 +5,29 @@ import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Chann
 export class CliChannel implements Channel {
   readonly name = "cli";
   private rl = readline.createInterface({ input: stdin, output: stdout });
+  /** Resolves when input ends (Ctrl+C, Ctrl+D, end of piped input). A pending question() never settles then. */
+  private closed = new Promise<null>((resolve) => this.rl.once("close", () => resolve(null)));
+
+  /** Ask a question; null if the input closed instead. */
+  private ask(prompt: string): Promise<string | null> {
+    return Promise.race([this.rl.question(prompt).catch(() => null), this.closed]);
+  }
 
   constructor() {
+    // Ctrl+C closes the input; receive() then returns and the app shuts down cleanly
+    // (closing the MCP servers and the browser) instead of exiting on the spot.
     this.rl.on("SIGINT", () => {
       console.log("\nBye.");
-      process.exit(0);
+      this.rl.close();
     });
   }
 
   async receive(handler: (message: IncomingMessage) => Promise<void>): Promise<void> {
     console.log('Assistant ready. Type a request, or "exit" to quit.');
     while (true) {
-      let line: string;
-      try {
-        line = (await this.rl.question("\nyou> ")).trim();
-      } catch {
-        break; // input closed (e.g. Ctrl+D / end of piped input)
-      }
+      const answer = await this.ask("\nyou> ");
+      if (answer === null) break; // input closed: Ctrl+C, Ctrl+D or end of piped input
+      const line = answer.trim();
       if (!line) continue;
       if (line === "exit" || line === "quit") break;
       console.log("…thinking");
@@ -37,7 +43,9 @@ export class CliChannel implements Channel {
   async requestApproval(_conversationId: string, request: ApprovalRequest): Promise<ApprovalDecision> {
     console.log(`\n${formatApproval(request)}`);
     while (true) {
-      const answer = (await this.rl.question("Approve this exact call? [y/n] ")).trim().toLowerCase();
+      const raw = await this.ask("Approve this exact call? [y/n] ");
+      if (raw === null) return "deny"; // input closed while waiting
+      const answer = raw.trim().toLowerCase();
       if (answer === "y" || answer === "yes") return "approve";
       if (answer === "n" || answer === "no") return "deny";
     }

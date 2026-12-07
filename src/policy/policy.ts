@@ -26,7 +26,8 @@ function deepFreeze<T>(value: T): T {
  * The single gate between the model and the tools.
  *
  * - `read` tools run straight away.
- * - Everything else (`write`, `send`, `delete`) needs approval through the active channel.
+ * - `blocked` tools never run.
+ * - Everything else (`write`, `send`, `delete`, `interact`) needs approval through the active channel.
  * - The approved arguments are a frozen copy: exactly what the user saw is what runs,
  *   and the approval is used for this one call only (never cached or reused).
  */
@@ -34,9 +35,11 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
   const { requestId } = ctx;
   const fail = (output: string): ToolResult => ({ callId: call.id, name: call.name, output, isError: true });
 
-  audit("tool_proposed", { requestId, callId: call.id, tool: call.name, args: call.args });
-
   const tool = ctx.registry.get(call.name);
+  const shownArgs = tool?.displayArgs?.(call.args) ?? call.args;
+  const context = tool?.auditContext?.(call.args) ?? {};
+  audit("tool_proposed", { requestId, callId: call.id, tool: call.name, args: shownArgs, ...context });
+
   if (!tool) {
     audit("policy_decision", { requestId, callId: call.id, decision: "deny", reason: "unknown_tool" });
     return fail(`Unknown tool "${call.name}".`);
@@ -51,15 +54,22 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
   // Snapshot the arguments. This exact object is shown for approval and passed to the tool.
   const args: ToolArgs = deepFreeze(structuredClone(call.args));
 
-  if (tool.risk === "read") {
-    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk: tool.risk, decision: "allow", reason: "read_only" });
+  const risk = tool.riskFor?.(args) ?? tool.risk;
+
+  if (risk === "blocked") {
+    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk, decision: "deny", reason: "blocked", ...context });
+    return fail("This tool is blocked by the local policy. Do not try to work around it; tell the user if you can't finish without it.");
+  }
+
+  if (risk === "read") {
+    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk, decision: "allow", reason: "read_only", ...context });
   } else {
     if (JSON.stringify(args).length > MAX_APPROVAL_ARGS_CHARS) {
       audit("policy_decision", { requestId, callId: call.id, decision: "deny", reason: "args_too_long_to_review" });
       return fail("Arguments are too long to show the user for approval. Split the work into smaller calls.");
     }
 
-    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk: tool.risk, decision: "needs_approval" });
+    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk, decision: "needs_approval", ...context });
 
     const approvalId = randomUUID();
     let decision: ApprovalDecision;
@@ -67,8 +77,9 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
       decision = await ctx.channel.requestApproval(ctx.conversationId, {
         id: approvalId,
         toolName: tool.name,
-        risk: tool.risk,
-        args,
+        risk,
+        args: tool.displayArgs?.(args) ?? args,
+        details: tool.approvalDetails?.(args),
       });
     } catch (err) {
       decision = "deny";
