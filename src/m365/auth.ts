@@ -35,7 +35,10 @@ export const TOKEN_CACHE_PATH = path.join(
 );
 
 /** Sign-in problems the user can fix (not signed in, expired consent, bad app setup). */
-export class M365AuthError extends Error {}
+export class M365AuthError extends Error {
+  // The Graph client wraps errors thrown during auth and keeps only the name, so set it.
+  override name = "M365AuthError";
+}
 
 const LOGIN_HINT = "Run: npm run m365:login";
 
@@ -175,9 +178,13 @@ let client: Client | undefined;
  * Throttling (429) and transient 503/504 are retried with backoff, honouring Retry-After.
  */
 export function getGraphClient(): Client {
-  if (client) return client;
+  client ??= createGraphClient(getAccessToken);
+  return client;
+}
 
-  const auth = new AuthenticationHandler({ getAccessToken });
+/** Build a Graph client with our middleware chain. Separate from getGraphClient so tests can pass a fake token. */
+export function createGraphClient(getToken: () => Promise<string>): Client {
+  const auth = new AuthenticationHandler({ getAccessToken: getToken });
   const retry = new RetryHandler(
     new RetryHandlerOptions(2, 3, (delay, attempt, _request, _options, response) => {
       audit("graph_call", { retry: attempt, status: response?.status, delaySeconds: delay });
@@ -190,6 +197,5 @@ export function getGraphClient(): Client {
   retry.setNext(redirect);
   redirect.setNext(http);
 
-  client = Client.initWithMiddleware({ middleware: auth });
-  return client;
+  return Client.initWithMiddleware({ middleware: auth });
 }

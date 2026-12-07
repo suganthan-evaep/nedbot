@@ -163,6 +163,37 @@ npm run m365:logout
 
 To add permissions later (for example write scopes), edit `M365_SCOPES` in `src/m365/auth.ts`, add the same permissions to the Entra app, and run `npm run m365:login` again.
 
+### 3. Microsoft 365 tools
+
+The assistant registers these tools only when `M365_CLIENT_ID` and `M365_TENANT_ID` are set. All are labelled `read`, so they run without an approval prompt. There are no write or send tools yet.
+
+| Tool | What it returns | Permission |
+|---|---|---|
+| `mail_search` | Up to 10 messages matching a query, sender and/or date range: id, from, subject, received date, preview | `Mail.Read` |
+| `mail_read` | One message by id, with the HTML body converted to plain text and trimmed to about 4,000 characters | `Mail.Read` |
+| `calendar_list` | Events between two dates (default: today plus 7 days, max 31 days): subject, start, end, location, organizer, attendees | `Calendars.Read` |
+| `teams_list_chats` | Your 20 most recent chats: id, topic or member names, last-updated time | `Chat.Read` |
+| `teams_read_chat` | The 20 most recent messages in one chat, as plain text, oldest first | `Chat.Read` |
+
+Try in the assistant:
+
+- `What's on my calendar this week?`
+- `Any mail from Bob since Monday?`
+- `Summarise my latest Teams chat`
+
+**Prompt-injection guard.** Everything written by other people (mail, invites, chat messages, names) is wrapped in `<untrusted_content>` tags. The system prompt tells the model never to follow instructions inside them. Any tag inside the content that could close the wrapper early is defused.
+
+**Small responses.** Every Graph call uses `$select` and `$top`, with three exceptions:
+
+- `mail_read` fetches a single item, so `$top` doesn't apply.
+- `teams_list_chats` and `teams_read_chat` can't use `$select`, because Graph doesn't support it on those endpoints. They use `$top` and `$orderby`.
+
+**Errors.**
+
+- Not signed in, or sign-in expired: you're told to run `npm run m365:login`.
+- 403: the message names the permission that's missing.
+- 429 (throttling): retried up to 3 times with backoff, honouring `Retry-After`.
+
 ## How it works
 
 | File | Role |
@@ -175,6 +206,8 @@ To add permissions later (for example write scopes), edit `M365_SCOPES` in `src/
 | `src/tools/registry.ts` | Tool registry. Every tool has a risk label: `read`, `write`, `send` or `delete`. |
 | `src/tools/files.ts` | `list_files` and `read_file` (read), with path confinement. |
 | `src/tools/powershell.ts` | `run_powershell` (write). 60 s timeout, output trimmed before it reaches the model. |
+| `src/m365/auth.ts`, `login.ts` | Microsoft sign-in (device code), encrypted token cache, Graph client with retry. |
+| `src/tools/m365/` | Mail, calendar and Teams read tools, Graph error handling, HTML-to-text and the untrusted-content wrapper. |
 | `src/policy/policy.ts` | The single gate between the model and the tools. |
 | `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted. |
 
@@ -191,6 +224,8 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `reply`
 - `error`
 - `ignored_chat`
+- `m365_auth`: sign-in, sign-out and refresh results. Tokens are never logged.
+- `graph_call`: endpoint and result count, or status on failure, plus retries. Never content or search text.
 
 The API key and bot token are replaced with `[REDACTED]` wherever they appear, including in file contents a tool read.
 
