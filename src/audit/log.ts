@@ -29,7 +29,9 @@ export type AuditEvent =
   | "tool_output"
   | "reply"
   | "error"
-  | "ignored_chat";
+  | "ignored_chat"
+  | "m365_auth"
+  | "graph_call";
 
 /** Append one event to logs/audit.jsonl. Synchronous so nothing is lost on crash. */
 export function audit(event: AuditEvent, data: Record<string, unknown>): void {

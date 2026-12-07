@@ -110,6 +110,59 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 - If you don't answer within 5 minutes, the call is denied.
 - Messages sent while the app was not running are dropped on startup, so stale commands never run.
 
+## Microsoft 365 (read-only)
+
+The assistant can read your mail, calendar and Teams chats through Microsoft Graph with **delegated** permissions: it acts as you and sees only what you can see. Sign-in uses the device code flow, so no client secret is stored anywhere.
+
+### 1. Register an Entra app
+
+You need a work or school account; Teams chats are not available for personal accounts.
+
+1. Go to https://entra.microsoft.com and open **Entra ID > App registrations > New registration**.
+2. **Name:** for example `Remote AI Assistant`.
+3. **Supported account types:** *Accounts in this organizational directory only (single tenant)*.
+4. **Redirect URI:** leave empty, because device code sign-in doesn't use one. Click **Register**.
+5. On the **Overview** page, copy the **Application (client) ID** and the **Directory (tenant) ID**.
+6. Go to **Authentication** and set **Allow public client flows** to **Yes**. Save.
+7. Go to **API permissions > Add a permission > Microsoft Graph > Delegated permissions** and add:
+   - `User.Read`
+   - `offline_access`
+   - `Mail.Read`
+   - `Calendars.Read`
+   - `Chat.Read`
+8. If your organization blocks user consent, ask an admin to click **Grant admin consent**. Otherwise you'll accept the permissions yourself at first sign-in.
+
+Don't create a client secret. This app is a public client.
+
+### 2. Configure and sign in
+
+Add to `.env`:
+
+```
+M365_CLIENT_ID=<Application (client) ID>
+M365_TENANT_ID=<Directory (tenant) ID>
+```
+
+Then run:
+
+```powershell
+npm run m365:login
+```
+
+1. The terminal shows a code and a link (https://microsoft.com/devicelogin).
+2. Open the link on any device, enter the code, sign in, and accept the permissions.
+3. The script then calls `/me` to prove the token works and prints your name.
+
+Tokens are cached in `%LOCALAPPDATA%\remote-ai-assistant\m365-token-cache.bin`. The cache is encrypted with Windows DPAPI, so only your Windows account can read it, and it is refreshed silently, so you sign in once. Tokens are never logged.
+
+To sign out and clear the cache:
+
+```powershell
+npm run m365:logout
+```
+
+To add permissions later (for example write scopes), edit `M365_SCOPES` in `src/m365/auth.ts`, add the same permissions to the Entra app, and run `npm run m365:login` again.
+
 ## How it works
 
 | File | Role |

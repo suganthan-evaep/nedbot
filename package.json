@@ -9,10 +9,15 @@
   },
   "scripts": {
     "start": "node src/index.ts",
+    "m365:login": "node src/m365/login.ts",
+    "m365:logout": "node src/m365/login.ts --logout",
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "@azure/msal-node-extensions": "^5.6.4",
     "@google/genai": "^3.7.0",
+    "@microsoft/microsoft-graph-client": "^3.1.0",
     "grammy": "^1.48.0"
   },
   "devDependencies": {
