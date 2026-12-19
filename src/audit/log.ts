@@ -36,7 +36,9 @@ export type AuditEvent =
   | "reply"
   | "error"
   | "ignored_chat"
-  | "mcp_server";
+  | "mcp_server"
+  | "m365_auth"
+  | "graph_call";
 
 /** Append one event to logs/audit.jsonl. Synchronous so nothing is lost on crash. */
 export function audit(event: AuditEvent, data: Record<string, unknown>): void {

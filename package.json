@@ -11,10 +11,15 @@
     "start": "node src/index.ts",
     "typecheck": "tsc",
     "mcp:list": "node src/mcp/list-tools.ts",
-    "browser:login": "node src/mcp/browser-login.ts"
+    "browser:login": "node src/mcp/browser-login.ts",
+    "m365:login": "node src/m365/login.ts",
+    "m365:logout": "node src/m365/login.ts --logout"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "@azure/msal-node": "^7.2.4",
+    "@azure/msal-node-extensions": "^5.6.4",
+    "@microsoft/microsoft-graph-client": "^3.1.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/mcp": "0.0.86",
     "grammy": "^1.48.0"
