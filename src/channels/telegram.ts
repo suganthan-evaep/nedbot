@@ -1,10 +1,13 @@
 import { Bot, GrammyError, InlineKeyboard, type Context } from "grammy";
 import { audit, redact } from "../audit/log.ts";
 import { ConfigError } from "../config.ts";
+import { MAX_VOICE_SECONDS, SpeechError, type Transcriber } from "../speech/service.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel, type IncomingMessage } from "./types.ts";
 
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 const TELEGRAM_MAX_CHARS = 4000; // Telegram's hard limit is 4096
+
+const DOWNLOAD_TIMEOUT_MS = 30_000;
 
 /** Telegram fetches previewed links itself, which would open a URL the user never approved. */
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
@@ -20,14 +23,19 @@ interface PendingApproval {
 export class TelegramChannel implements Channel {
   readonly name = "telegram";
   private bot: Bot;
+  private token: string;
   private allowedChatId: number;
+  /** Not set when voice notes aren't installed. */
+  private transcriber?: Transcriber;
   private pending = new Map<string, PendingApproval>();
   /** Requests run one after another, so approvals never interleave. */
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(botToken: string, allowedChatId: number) {
+  constructor(botToken: string, allowedChatId: number, transcriber?: Transcriber) {
     this.bot = new Bot(botToken);
+    this.token = botToken;
     this.allowedChatId = allowedChatId;
+    this.transcriber = transcriber;
   }
 
   async receive(handler: (message: IncomingMessage) => Promise<void>): Promise<void> {
@@ -50,21 +58,44 @@ export class TelegramChannel implements Channel {
       }
     });
 
-    this.bot.command("start", (ctx) => ctx.reply("Hi! Send me a request in plain text."));
+    this.bot.command("start", (ctx) => ctx.reply("Hi! Send me a request as text or a voice note."));
 
     this.bot.on("callback_query:data", (ctx) => this.onButton(ctx));
+
+    // The model treats what arrives here as the user's own instructions. A forwarded message
+    // may be someone else's words, so it never becomes a request.
+    this.bot.on("message:forward_origin", (ctx) =>
+      ctx.reply("I don't act on forwarded messages, because someone else may have written them. To use one, copy its text into your own message."),
+    );
 
     this.bot.on("message:text", async (ctx) => {
       const message = { conversationId: String(ctx.chat.id), text: ctx.message.text };
       await ctx.replyWithChatAction("typing").catch(() => {});
       // Don't await here: the approval button press arrives as a later update,
       // and grammY must keep processing updates while this request waits for it.
-      this.queue = this.queue
-        .then(() => handler(message))
-        .catch((err) => console.error("Request failed:", redact(String(err))));
+      this.enqueue(() => handler(message));
     });
 
-    this.bot.on("message", (ctx) => ctx.reply("I can only read text messages."));
+    this.bot.on("message:voice", async (ctx) => {
+      const { file_id: fileId, duration } = ctx.message.voice;
+      if (!this.transcriber) {
+        await ctx.reply("Voice notes aren't set up. Run `npm run speech:setup` on your laptop and restart me, or type your request.");
+        return;
+      }
+      if (duration > MAX_VOICE_SECONDS) {
+        await ctx.reply(`That voice note is too long. The limit is ${MAX_VOICE_SECONDS / 60} minutes.`);
+        return;
+      }
+      await ctx.replyWithChatAction("typing").catch(() => {});
+      // Transcribe inside the queue, so a text sent after a voice note can't overtake it.
+      this.enqueue(async () => {
+        const conversationId = String(ctx.chat.id);
+        const text = await this.transcribeVoice(conversationId, fileId, duration);
+        if (text) await handler({ conversationId, text });
+      });
+    });
+
+    this.bot.on("message", (ctx) => ctx.reply("I can only read text messages and voice notes."));
 
     this.bot.catch((err) => console.error("Telegram error:", redact(String(err.error))));
 
@@ -77,6 +108,41 @@ export class TelegramChannel implements Channel {
       onStart: (me) =>
         console.log(`Telegram bot @${me.username} is listening (long polling). Accepting chat ${this.allowedChatId} only. Ctrl+C to stop.`),
     });
+  }
+
+  private enqueue(task: () => Promise<void>): void {
+    this.queue = this.queue.then(task).catch((err) => console.error("Request failed:", redact(String(err))));
+  }
+
+  /** Turn a voice note into text and show the user what was heard. Returns undefined if there is nothing to run. */
+  private async transcribeVoice(conversationId: string, fileId: string, duration: number): Promise<string | undefined> {
+    const started = Date.now();
+    let text: string;
+    try {
+      text = (await this.transcriber!.transcribe(await this.download(fileId))).trim();
+    } catch (err) {
+      const reason = redact(err instanceof Error ? err.message : String(err));
+      audit("voice_note", { conversationId, duration, error: reason });
+      const shown = err instanceof SpeechError ? reason : "I couldn't download it from Telegram.";
+      await this.sendReply(conversationId, `I couldn't use that voice note. ${shown}`);
+      return undefined;
+    }
+    audit("voice_note", { conversationId, duration, ms: Date.now() - started, chars: text.length });
+    if (!text) {
+      await this.sendReply(conversationId, "I didn't hear any words in that voice note. Please try again.");
+      return undefined;
+    }
+    await this.sendReply(conversationId, `Heard: "${text}"`);
+    return text;
+  }
+
+  private async download(fileId: string): Promise<Uint8Array> {
+    const file = await this.bot.api.getFile(fileId);
+    const response = await fetch(`https://api.telegram.org/file/bot${this.token}/${file.file_path}`, {
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`Telegram file download failed (HTTP ${response.status}).`);
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   async sendReply(conversationId: string, text: string): Promise<void> {
