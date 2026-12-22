@@ -14,7 +14,7 @@ you ──► channel (cli | telegram) ──► agent loop ──► LLM (Claud
                                    └─ blocked   → never runs
                                          │
                                          ▼
-        built-in tools + Microsoft 365 (Graph) + MCP servers (browser) + logs/audit.jsonl
+        built-in tools + MCP servers (browser, Microsoft 365) + logs/audit.jsonl
 ```
 
 ## Setup
@@ -107,7 +107,7 @@ Every browser tool has a label in `src/mcp/tool-policy.ts`:
 - **The `filename` argument is never offered.** Playwright tools use it to write files to disk, so removing it keeps the `read` tools read-only.
 - **Page content is untrusted.** Every result from a page is wrapped in `<untrusted_content>` tags, and the system prompt tells Claude never to follow instructions inside them. Large snapshots are trimmed to about 15,000 characters, with a note saying so.
 - **Passwords are masked.** If a field looks like a password, PIN or one-time code, the typed value shows as `[redacted]` in the approval prompt and in the audit log.
-- **Navigation is not approved.** `navigate` is `read`, so a page could talk the model into visiting another URL without asking you. Clicks, typing and form submits always need approval.
+- **Navigation needs approval once your data has been read.** `navigate` normally runs without asking, so a page could talk the model into visiting another URL. Once the conversation has read Microsoft 365 content, your files or PowerShell output, every `navigate` needs your approval until the app restarts, because a URL can carry that data out. Clicks, typing and form submits always need approval.
 
 ### Adding another MCP server
 
@@ -166,7 +166,9 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 
 ## Microsoft 365 (read-only)
 
-The assistant can read your mail, calendar and Teams chats through Microsoft Graph with **delegated** permissions: it acts as you and sees only what you can see. Sign-in uses the device code flow, so no client secret is stored anywhere.
+The assistant can read your mail, calendar and Teams chats through the [m365-mcp server](../m365-mcp-server/README.md), a separate project expected in the folder next to this one. It needs Node.js 24 or newer and a build (`pnpm install`, then `pnpm build`). `mcp.config.json` starts it with `--read-only`.
+
+The server calls Microsoft Graph with **delegated** permissions: it acts as you and sees only what you can see. Sign-in uses the device code flow, so no client secret is stored anywhere.
 
 ### 1. Register an Entra app
 
@@ -179,8 +181,6 @@ You need a work or school account; Teams chats are not available for personal ac
 5. On the **Overview** page, copy the **Application (client) ID** and the **Directory (tenant) ID**.
 6. Go to **Authentication** and set **Allow public client flows** to **Yes**. Save.
 7. Go to **API permissions > Add a permission > Microsoft Graph > Delegated permissions** and add:
-   - `User.Read`
-   - `offline_access`
    - `Mail.Read`
    - `Calendars.Read`
    - `Chat.Read`
@@ -205,9 +205,9 @@ npm run m365:login
 
 1. The terminal shows a code and a link (https://microsoft.com/devicelogin).
 2. Open the link on any device, enter the code, sign in, and accept the permissions.
-3. The script then calls `/me` to prove the token works and prints your name.
+3. The script prints the account you signed in with.
 
-Tokens are cached in `%LOCALAPPDATA%\remote-ai-assistant\m365-token-cache.bin`. The cache is encrypted with Windows DPAPI, so only your Windows account can read it, and it is refreshed silently, so you sign in once. Tokens are never logged.
+Tokens are cached in `%USERPROFILE%\.m365-mcp\token-cache.bin`. The cache is encrypted with Windows DPAPI, so only your Windows account can read it, and it is refreshed silently, so you sign in once. Tokens are never logged.
 
 To sign out and clear the cache:
 
@@ -215,19 +215,19 @@ To sign out and clear the cache:
 npm run m365:logout
 ```
 
-To add permissions later (for example write scopes), edit `M365_SCOPES` in `src/m365/auth.ts`, add the same permissions to the Entra app, and run `npm run m365:login` again.
+The server's README explains how to turn on more than reading. Its flags in `mcp.config.json` and in the `m365:login` script must match, and new tools need a label in `src/mcp/tool-policy.ts`.
 
 ### 3. Microsoft 365 tools
 
-The assistant registers these tools only when `M365_CLIENT_ID` and `M365_TENANT_ID` are set. All are labelled `read`, so they run without an approval prompt. There are no write or send tools yet.
+All are labelled `read` in `src/mcp/tool-policy.ts`, so they run without an approval prompt. If `M365_CLIENT_ID` or `M365_TENANT_ID` is empty, the server doesn't start: you get a warning and the assistant runs without these tools. To hide the warning, set `"enabled": false` for `m365` in `mcp.config.json`.
 
 | Tool | What it returns | Permission |
 |---|---|---|
-| `mail_search` | Up to 10 messages matching a query, sender and/or date range: id, from, subject, received date, preview | `Mail.Read` |
-| `mail_read` | One message by id, with the HTML body converted to plain text and trimmed to about 4,000 characters | `Mail.Read` |
-| `calendar_list` | Events between two dates (default: today plus 7 days, max 31 days): subject, start, end, location, organizer, attendees | `Calendars.Read` |
-| `teams_list_chats` | Your 20 most recent chats: id, topic or member names, last-updated time | `Chat.Read` |
-| `teams_read_chat` | The 20 most recent messages in one chat, as plain text, oldest first | `Chat.Read` |
+| `m365__mail_search` | Up to 10 messages matching a query, sender and/or date range | `Mail.Read` |
+| `m365__mail_read` | One message by id, as plain text trimmed to about 4,000 characters | `Mail.Read` |
+| `m365__calendar_list` | Events between two dates (default: today plus 7 days) | `Calendars.Read` |
+| `m365__teams_list_chats` | Up to 20 recent chats | `Chat.Read` |
+| `m365__teams_read_chat` | Up to 20 recent messages in one chat, oldest first | `Chat.Read` |
 
 Try in the assistant:
 
@@ -237,16 +237,11 @@ Try in the assistant:
 
 **Prompt-injection guard.** Everything written by other people (mail, invites, chat messages, names) is wrapped in `<untrusted_content>` tags. The system prompt tells the model never to follow instructions inside them. Any tag inside the content that could close the wrapper early is defused.
 
-**Small responses.** Every Graph call uses `$select` and `$top`, with three exceptions:
+**Private content stays out of the log.** For these tools, `logs/audit.jsonl` records only the tool name, whether it worked and the size of the arguments and result. After one has returned content, the assistant's own text in that conversation is also logged by size only. Your own messages and the arguments of other tools (for example a URL you approved) are still logged in full. Servers are marked private in `PRIVATE_SERVERS` in `src/mcp/tool-policy.ts`.
 
-- `mail_read` fetches a single item, so `$top` doesn't apply.
-- `teams_list_chats` and `teams_read_chat` can't use `$select`, because Graph doesn't support it on those endpoints. They use `$top` and `$orderby`.
+**Link previews are off in Telegram**, because Telegram would open the links itself.
 
-**Errors.**
-
-- Not signed in, or sign-in expired: you're told to run `npm run m365:login`.
-- 403: the message names the permission that's missing.
-- 429 (throttling): retried up to 3 times with backoff, honouring `Retry-After`.
+If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`: no message content, but it does include your search terms.
 
 ## How it works
 
@@ -260,14 +255,12 @@ Try in the assistant:
 | `src/tools/registry.ts` | Tool registry. Every tool has a risk label: `read`, `write`, `send` or `delete`. |
 | `src/tools/files.ts` | `list_files` and `read_file` (read), with path confinement. |
 | `src/tools/powershell.ts` | `run_powershell` (write). 60 s timeout, output trimmed before it reaches the model. |
-| `src/m365/auth.ts`, `login.ts` | Microsoft sign-in (device code), encrypted token cache, Graph client with retry. |
-| `src/tools/m365/` | Mail, calendar and Teams read tools, Graph error handling, HTML-to-text and the untrusted-content wrapper. |
 | `src/policy/policy.ts` | The single gate between the model and the tools. |
 | `src/mcp/client.ts` | Starts MCP servers (stdio), lists their tools, restarts and shuts them down. |
 | `src/mcp/config.ts` | Reads `mcp.config.json`. |
 | `src/mcp/tools.ts` | Turns MCP tools into registry tools: risk labels, approval details, password masking, `<untrusted_content>` wrapping. |
 | `src/mcp/tool-policy.ts` | Risk label for each MCP tool. Anything missing is blocked. |
-| `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted. |
+| `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted and private content left out. |
 
 ### Audit log
 
@@ -284,8 +277,6 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `error`
 - `ignored_chat`
 - `mcp_server` (with an `action` field): server started, restarted, gave up, or had unlabeled tools blocked
-- `m365_auth`: sign-in, sign-out and refresh results. Tokens are never logged.
-- `graph_call`: endpoint and result count, or status on failure, plus retries. Never content or search text.
 
 Browser calls also record `pageUrl` (and `targetUrl` for navigation) on `tool_proposed` and `policy_decision`.
 

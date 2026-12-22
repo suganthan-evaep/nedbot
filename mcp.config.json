@@ -15,6 +15,16 @@
       ],
       "env": {},
       "enabled": true
+    },
+    {
+      "name": "m365",
+      "command": "node",
+      "args": ["../m365-mcp-server/dist/cli.js", "--read-only"],
+      "env": {
+        "M365_CLIENT_ID": "${M365_CLIENT_ID:-}",
+        "M365_TENANT_ID": "${M365_TENANT_ID:-}"
+      },
+      "enabled": true
     }
   ]
 }

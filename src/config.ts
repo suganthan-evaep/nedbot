@@ -8,19 +8,12 @@ export interface Config {
   anthropic: { apiKey: string; model: string; maxTokens: number };
   channel: ChannelName;
   telegram?: { botToken: string; allowedChatId: number };
-  /** Present only when M365_CLIENT_ID / M365_TENANT_ID are set. */
-  m365?: M365Config;
   /** Real (symlink-resolved) absolute paths of the granted folders. */
   allowedFolders: string[];
   maxSteps: number;
   powershellExe: string;
   /** Secret values that must never appear in logs or replies. */
   secrets: string[];
-}
-
-export interface M365Config {
-  clientId: string;
-  tenantId: string;
 }
 
 export class ConfigError extends Error {}
@@ -34,14 +27,14 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
 /**
- * Microsoft 365 settings. Optional: returns undefined when neither is set,
- * so the assistant still runs without M365. Throws if only half is set.
+ * Problems with the Microsoft 365 settings, which mcp.config.json passes to the m365 server.
+ * Checked here because a server that fails to start can't show a clear message.
+ * Both empty is fine: the assistant then runs without Microsoft 365.
  */
-export function loadM365Config(): M365Config | undefined {
-  loadDotEnv();
+function m365Problems(): string[] {
   const clientId = process.env.M365_CLIENT_ID?.trim() ?? "";
   const tenantId = process.env.M365_TENANT_ID?.trim() ?? "";
-  if (!clientId && !tenantId) return undefined;
+  if (!clientId && !tenantId) return [];
 
   const problems: string[] = [];
   if (!GUID.test(clientId)) {
@@ -58,10 +51,7 @@ export function loadM365Config(): M365Config | undefined {
         : "M365_TENANT_ID is missing. Copy the Directory (tenant) ID from your Entra app registration.",
     );
   }
-  if (problems.length > 0) {
-    throw new ConfigError("Microsoft 365 configuration problems (edit .env):\n" + problems.map((p) => `  - ${p}`).join("\n"));
-  }
-  return { clientId, tenantId };
+  return problems;
 }
 
 export function loadConfig(): Config {
@@ -139,13 +129,7 @@ export function loadConfig(): Config {
   }
 
   // --- Microsoft 365 (optional) ---
-  let m365: M365Config | undefined;
-  try {
-    m365 = loadM365Config();
-  } catch (err) {
-    // Keep just the bullet lines so they merge into the list below.
-    problems.push(...(err as Error).message.split("\n").slice(1).map((l) => l.replace(/^\s*-\s*/, "")));
-  }
+  problems.push(...m365Problems());
 
   if (problems.length > 0) {
     throw new ConfigError(
@@ -158,7 +142,6 @@ export function loadConfig(): Config {
     anthropic,
     channel: channel as ChannelName,
     telegram,
-    m365,
     allowedFolders,
     maxSteps: 10,
     powershellExe: env("POWERSHELL_EXE") || "powershell.exe",

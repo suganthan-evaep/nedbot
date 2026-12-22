@@ -2,7 +2,7 @@ import { addSecret } from "../audit/log.ts";
 import type { JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
 import { ToolError, trimOutput, type RiskLabel, type Tool, type ToolArgs } from "../tools/registry.ts";
 import type { McpManager, McpToolInfo } from "./client.ts";
-import type { McpRule } from "./tool-policy.ts";
+import { OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
 
 /** Cap on what one MCP result may add to Claude's context. */
 const MAX_OUTPUT_CHARS = 15_000;
@@ -86,6 +86,7 @@ function secretValues(args: ToolArgs): string[] {
 function approvalLines(info: McpToolInfo, args: ToolArgs, page: PageTracker): string[] {
   const shown = maskArgs(args);
   const lines = [`Page: ${page.url ?? "(no page open yet)"}`];
+  if (info.name === "browser_navigate") lines.push(`Go to: ${str(args.url)}`);
   if (str(args.element)) lines.push(`Element: ${str(args.element)}`);
   if (typeof shown.text === "string") lines.push(`Text to type: ${JSON.stringify(shown.text)}${args.submit ? " (then press Enter)" : ""}`);
   if (Array.isArray(shown.fields)) {
@@ -130,6 +131,8 @@ export function buildMcpTools(
       risk: baseRisk,
       parameters: toSchema(info),
       riskFor: typeof rule === "function" ? (args) => rule(args as Record<string, unknown>) : undefined,
+      private: PRIVATE_SERVERS.has(info.server),
+      outbound: OUTBOUND_TOOLS.has(info.qualifiedName),
       displayArgs: maskArgs,
       approvalDetails: (args) => approvalLines(info, args, page),
       auditContext: (args) => ({

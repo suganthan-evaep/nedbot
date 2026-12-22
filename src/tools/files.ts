@@ -51,6 +51,7 @@ export function listFilesTool(allowedFolders: string[]): Tool {
       `List files and subfolders in a folder. Only these granted folders (and their subfolders) are accessible: ${folderList(allowedFolders)}. ` +
       "Relative paths are resolved against the first granted folder.",
     risk: "read",
+    localData: true,
     parameters: {
       type: "object",
       properties: {
@@ -87,6 +88,7 @@ export function readFileTool(allowedFolders: string[]): Tool {
       `Read a text file. Only files inside these granted folders are accessible: ${folderList(allowedFolders)}. ` +
       "Relative paths are resolved against the first granted folder.",
     risk: "read",
+    localData: true,
     parameters: {
       type: "object",
       properties: {

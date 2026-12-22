@@ -6,6 +6,9 @@ import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Chann
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 const TELEGRAM_MAX_CHARS = 4000; // Telegram's hard limit is 4096
 
+/** Telegram fetches previewed links itself, which would open a URL the user never approved. */
+const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
+
 interface PendingApproval {
   resolve: (decision: ApprovalDecision) => void;
   timer: NodeJS.Timeout;
@@ -78,7 +81,7 @@ export class TelegramChannel implements Channel {
 
   async sendReply(conversationId: string, text: string): Promise<void> {
     for (let i = 0; i < text.length || i === 0; i += TELEGRAM_MAX_CHARS) {
-      await this.bot.api.sendMessage(Number(conversationId), text.slice(i, i + TELEGRAM_MAX_CHARS) || "(empty)");
+      await this.bot.api.sendMessage(Number(conversationId), text.slice(i, i + TELEGRAM_MAX_CHARS) || "(empty)", NO_PREVIEW);
     }
   }
 
@@ -88,7 +91,7 @@ export class TelegramChannel implements Channel {
     const keyboard = new InlineKeyboard()
       .text("✅ Approve", `ap:${request.id}:y`)
       .text("❌ Deny", `ap:${request.id}:n`);
-    const sent = await this.bot.api.sendMessage(chatId, text, { reply_markup: keyboard });
+    const sent = await this.bot.api.sendMessage(chatId, text, { reply_markup: keyboard, ...NO_PREVIEW });
 
     return new Promise((resolve) => {
       const timer = setTimeout(() => void this.settle(request.id, "deny", "Denied (no answer within 5 minutes)"), APPROVAL_TIMEOUT_MS);
@@ -120,7 +123,7 @@ export class TelegramChannel implements Channel {
     clearTimeout(pending.timer);
     pending.resolve(decision);
     await this.bot.api
-      .editMessageText(pending.chatId, pending.messageId, `${pending.text}\n\n${label}`)
+      .editMessageText(pending.chatId, pending.messageId, `${pending.text}\n\n${label}`, NO_PREVIEW)
       .catch(() => {});
   }
 }

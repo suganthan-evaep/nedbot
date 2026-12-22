@@ -24,6 +24,11 @@ export function redact(text: string): string {
   return out;
 }
 
+/** What the log gets instead of private content (mail, calendar, chats). */
+export function omitted(text: string): string {
+  return `[omitted: ${text.length} chars]`;
+}
+
 export type AuditEvent =
   | "startup"
   | "request"
@@ -36,9 +41,7 @@ export type AuditEvent =
   | "reply"
   | "error"
   | "ignored_chat"
-  | "mcp_server"
-  | "m365_auth"
-  | "graph_call";
+  | "mcp_server";
 
 /** Append one event to logs/audit.jsonl. Synchronous so nothing is lost on crash. */
 export function audit(event: AuditEvent, data: Record<string, unknown>): void {
