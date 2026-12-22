@@ -23,6 +23,12 @@ export interface Tool {
   displayArgs?(args: ToolArgs): Record<string, unknown>;
   /** Extra fields for this call's audit events (e.g. the page URL). */
   auditContext?(args: ToolArgs): Record<string, unknown>;
+  /** Returns private content (mail, calendar, chats): its arguments and output are never logged. */
+  private?: boolean;
+  /** Returns data from this computer (files, command output). Logged, but it must not leak through an `outbound` tool. */
+  localData?: boolean;
+  /** Can carry data out (e.g. in a URL): a `read` call needs approval once the conversation holds private content or local data. */
+  outbound?: boolean;
 }
 
 /** Thrown by tools for expected failures (bad path, not found, ...). Sent back to the model. */

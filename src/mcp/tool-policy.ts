@@ -16,10 +16,20 @@ export type McpRisk = "read" | "interact" | "blocked";
 /** A fixed label, or one that depends on the call's arguments. */
 export type McpRule = McpRisk | ((args: Record<string, unknown>) => McpRisk);
 
+/** Servers whose tools return private content. It stays out of the audit log. */
+export const PRIVATE_SERVERS: ReadonlySet<string> = new Set(["m365"]);
+
+/**
+ * `read` tools that can still carry data out, e.g. inside a URL. They need approval once
+ * private content or local files have been read in the conversation, so a malicious email
+ * or page can't leak them.
+ */
+export const OUTBOUND_TOOLS: ReadonlySet<string> = new Set(["playwright__browser_navigate"]);
+
 export const MCP_TOOL_POLICY: Record<string, McpRule> = {
   // --- Playwright MCP (@playwright/mcp 0.0.86) ---------------------------------
   // read
-  playwright__browser_navigate: "read",
+  playwright__browser_navigate: "read", // see OUTBOUND_TOOLS
   playwright__browser_navigate_back: "read",
   playwright__browser_snapshot: "read",
   playwright__browser_find: "read",

@@ -24,6 +24,11 @@ export function redact(text: string): string {
   return out;
 }
 
+/** What the log gets instead of private content (mail, calendar, chats). */
+export function omitted(text: string): string {
+  return `[omitted: ${text.length} chars]`;
+}
+
 export type AuditEvent =
   | "startup"
   | "request"

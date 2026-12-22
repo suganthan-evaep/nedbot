@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { audit } from "../audit/log.ts";
+import { audit, omitted } from "../audit/log.ts";
 import type { Channel, IncomingMessage } from "../channels/types.ts";
 import type { LLMProvider, Message } from "../llm/types.ts";
-import { executeToolCall } from "../policy/policy.ts";
+import { executeToolCall, loggableArgs, type ConversationState } from "../policy/policy.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 
 const MAX_HISTORY_MESSAGES = 30;
@@ -31,6 +31,7 @@ function systemPrompt(allowedFolders: string[]): string {
 
 export class Agent {
   private histories = new Map<string, Message[]>();
+  private states = new Map<string, ConversationState>();
   private llm: LLMProvider;
   private registry: ToolRegistry;
   private allowedFolders: string[];
@@ -41,6 +42,17 @@ export class Agent {
     this.registry = registry;
     this.allowedFolders = allowedFolders;
     this.maxSteps = maxSteps;
+  }
+
+  private state(conversationId: string): ConversationState {
+    let state = this.states.get(conversationId);
+    if (!state) this.states.set(conversationId, (state = { sawPrivate: false, sawLocalData: false }));
+    return state;
+  }
+
+  /** The model's text as it may be logged: left out once it could quote private content. */
+  loggableText(conversationId: string, text: string): string {
+    return this.state(conversationId).sawPrivate ? omitted(text) : text;
   }
 
   /** Run the tool-use loop for one user request and return the final answer. */
@@ -61,11 +73,11 @@ export class Agent {
         audit("llm_response", {
           requestId,
           step,
-          text: response.text,
+          text: this.loggableText(message.conversationId, response.text),
           toolCalls: response.toolCalls.map((c) => ({
             id: c.id,
             name: c.name,
-            args: this.registry.get(c.name)?.displayArgs?.(c.args) ?? c.args,
+            args: loggableArgs(this.registry.get(c.name), c.args),
           })),
         });
 
@@ -85,6 +97,7 @@ export class Agent {
               conversationId: message.conversationId,
               channel,
               registry: this.registry,
+              state: this.state(message.conversationId),
             }),
           );
         }

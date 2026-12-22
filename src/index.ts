@@ -80,7 +80,7 @@ async function main(): Promise<void> {
       audit("error", { conversationId: message.conversationId, message: text });
       reply = `Error: ${text}`;
     }
-    audit("reply", { conversationId: message.conversationId, text: reply });
+    audit("reply", { conversationId: message.conversationId, text: agent.loggableText(message.conversationId, reply) });
     await channel.sendReply(message.conversationId, reply);
   });
   await shutdown(0);

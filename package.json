@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/index.ts",
     "typecheck": "tsc",
+    "test": "node --test \"test/*.test.ts\"",
     "mcp:list": "node src/mcp/list-tools.ts",
     "browser:login": "node src/mcp/browser-login.ts",
     "m365:login": "node --env-file=.env ../m365-mcp-server/dist/cli.js login --read-only",

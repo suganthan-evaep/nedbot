@@ -59,6 +59,7 @@ export function runPowershellTool(workingDir: string, exe: string): Tool {
       `Working directory: "${workingDir}". Times out after 60 seconds. ` +
       "Every call needs the user's explicit approval, so prefer list_files/read_file when they are enough.",
     risk: "write",
+    localData: true,
     parameters: {
       type: "object",
       properties: {

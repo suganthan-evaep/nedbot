@@ -107,7 +107,7 @@ Every browser tool has a label in `src/mcp/tool-policy.ts`:
 - **The `filename` argument is never offered.** Playwright tools use it to write files to disk, so removing it keeps the `read` tools read-only.
 - **Page content is untrusted.** Every result from a page is wrapped in `<untrusted_content>` tags, and the system prompt tells Claude never to follow instructions inside them. Large snapshots are trimmed to about 15,000 characters, with a note saying so.
 - **Passwords are masked.** If a field looks like a password, PIN or one-time code, the typed value shows as `[redacted]` in the approval prompt and in the audit log.
-- **Navigation is not approved.** `navigate` is `read`, so a page could talk the model into visiting another URL without asking you. Clicks, typing and form submits always need approval.
+- **Navigation needs approval once your data has been read.** `navigate` normally runs without asking, so a page could talk the model into visiting another URL. Once the conversation has read Microsoft 365 content, your files or PowerShell output, every `navigate` needs your approval until the app restarts, because a URL can carry that data out. Clicks, typing and form submits always need approval.
 
 ### Adding another MCP server
 
@@ -237,7 +237,11 @@ Try in the assistant:
 
 **Prompt-injection guard.** Everything written by other people (mail, invites, chat messages, names) is wrapped in `<untrusted_content>` tags. The system prompt tells the model never to follow instructions inside them. Any tag inside the content that could close the wrapper early is defused.
 
-If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`.
+**Private content stays out of the log.** For these tools, `logs/audit.jsonl` records only the tool name, whether it worked and the size of the arguments and result. After one has returned content, the assistant's own text in that conversation is also logged by size only. Your own messages and the arguments of other tools (for example a URL you approved) are still logged in full. Servers are marked private in `PRIVATE_SERVERS` in `src/mcp/tool-policy.ts`.
+
+**Link previews are off in Telegram**, because Telegram would open the links itself.
+
+If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`: no message content, but it does include your search terms.
 
 ## How it works
 
@@ -257,7 +261,7 @@ If you aren't signed in or your sign-in has expired, run `npm run m365:login`. T
 | `src/mcp/config.ts` | Reads `mcp.config.json`. |
 | `src/mcp/tools.ts` | Turns MCP tools into registry tools: risk labels, approval details, password masking, `<untrusted_content>` wrapping. |
 | `src/mcp/tool-policy.ts` | Risk label for each MCP tool. Anything missing is blocked. |
-| `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted. |
+| `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted and private content left out. |
 
 ### Audit log
 
