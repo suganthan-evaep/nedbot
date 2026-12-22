@@ -10,7 +10,6 @@ import { MCP_TOOL_POLICY } from "./mcp/tool-policy.ts";
 import { buildMcpTools } from "./mcp/tools.ts";
 import { AnthropicProvider } from "./llm/anthropic.ts";
 import { listFilesTool, readFileTool } from "./tools/files.ts";
-import { m365Tools } from "./tools/m365/index.ts";
 import { runPowershellTool } from "./tools/powershell.ts";
 import { ToolRegistry } from "./tools/registry.ts";
 
@@ -28,8 +27,7 @@ function createRegistry(config: Config): ToolRegistry {
   registry.register(listFilesTool(config.allowedFolders));
   registry.register(readFileTool(config.allowedFolders));
   registry.register(runPowershellTool(config.allowedFolders[0], config.powershellExe));
-  // Microsoft 365 tools only when M365_CLIENT_ID / M365_TENANT_ID are set.
-  if (config.m365) for (const tool of m365Tools()) registry.register(tool);
+  // Microsoft 365 tools come from the m365 MCP server (see mcp.config.json).
   return registry;
 }
 

@@ -49,4 +49,11 @@ export const MCP_TOOL_POLICY: Record<string, McpRule> = {
   playwright__browser_close: "blocked",
   playwright__browser_resize: "blocked",
   playwright__browser_emulate_media: "blocked",
+
+  // --- m365-mcp (../m365-mcp-server, started with --read-only) -----------------
+  m365__mail_search: "read",
+  m365__mail_read: "read",
+  m365__calendar_list: "read",
+  m365__teams_list_chats: "read",
+  m365__teams_read_chat: "read",
 };
