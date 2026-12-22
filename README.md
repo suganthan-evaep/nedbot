@@ -255,7 +255,6 @@ If you aren't signed in or your sign-in has expired, run `npm run m365:login`. T
 | `src/tools/registry.ts` | Tool registry. Every tool has a risk label: `read`, `write`, `send` or `delete`. |
 | `src/tools/files.ts` | `list_files` and `read_file` (read), with path confinement. |
 | `src/tools/powershell.ts` | `run_powershell` (write). 60 s timeout, output trimmed before it reaches the model. |
-| `src/m365/`, `src/tools/m365/` | The earlier built-in Microsoft 365 sign-in and tools. No longer used; replaced by the m365 MCP server. |
 | `src/policy/policy.ts` | The single gate between the model and the tools. |
 | `src/mcp/client.ts` | Starts MCP servers (stdio), lists their tools, restarts and shuts them down. |
 | `src/mcp/config.ts` | Reads `mcp.config.json`. |
