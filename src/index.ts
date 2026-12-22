@@ -9,16 +9,17 @@ import { loadMcpConfig } from "./mcp/config.ts";
 import { MCP_TOOL_POLICY } from "./mcp/tool-policy.ts";
 import { buildMcpTools } from "./mcp/tools.ts";
 import { AnthropicProvider } from "./llm/anthropic.ts";
+import { speechIsInstalled, SpeechService } from "./speech/service.ts";
 import { listFilesTool, readFileTool } from "./tools/files.ts";
 import { runPowershellTool } from "./tools/powershell.ts";
 import { ToolRegistry } from "./tools/registry.ts";
 
-function createChannel(config: Config): Channel {
+function createChannel(config: Config, speech?: SpeechService): Channel {
   switch (config.channel) {
     case "cli":
       return new CliChannel();
     case "telegram":
-      return new TelegramChannel(config.telegram!.botToken, config.telegram!.allowedChatId);
+      return new TelegramChannel(config.telegram!.botToken, config.telegram!.allowedChatId, speech);
   }
 }
 
@@ -49,16 +50,23 @@ async function main(): Promise<void> {
     audit("mcp_server", { action: "unlabeled_tools_blocked", tools: unlabeled });
   }
 
+  // Voice notes: a local speech-to-text service, only useful in Telegram.
+  const speech = config.channel === "telegram" && speechIsInstalled() ? new SpeechService(config.speechLanguage) : undefined;
+  // Load the model in the background; a voice note that arrives earlier waits for it.
+  speech?.start().catch((err) => {
+    console.warn(`Warning: voice notes don't work yet, the speech service did not start: ${redact((err as Error).message)}`);
+  });
+
   let shuttingDown = false;
   const shutdown = async (code: number) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    await mcp.shutdown();
+    await Promise.all([mcp.shutdown(), speech?.stop()]);
     process.exit(code);
   };
   process.on("SIGINT", () => void shutdown(0));
   process.on("SIGTERM", () => void shutdown(0));
-  const channel = createChannel(config);
+  const channel = createChannel(config, speech);
   const agent = new Agent(llm, registry, config.allowedFolders, config.maxSteps);
 
   audit("startup", {
@@ -69,6 +77,9 @@ async function main(): Promise<void> {
     mcpServers: started,
   });
   console.log(`Provider: ${llm.name} | Channel: ${channel.name}`);
+  if (config.channel === "telegram") {
+    console.log(`Voice notes: ${speech ? "on (transcribed on this computer)" : "off (run `npm run speech:setup` to install)"}`);
+  }
   console.log(`Granted folders: ${config.allowedFolders.join("; ")}`);
 
   await channel.receive(async (message) => {

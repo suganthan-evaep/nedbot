@@ -8,6 +8,8 @@ export interface Config {
   anthropic: { apiKey: string; model: string; maxTokens: number };
   channel: ChannelName;
   telegram?: { botToken: string; allowedChatId: number };
+  /** Language code for voice notes, e.g. "en". Empty: detect it for each one. */
+  speechLanguage: string;
   /** Real (symlink-resolved) absolute paths of the granted folders. */
   allowedFolders: string[];
   maxSteps: number;
@@ -105,6 +107,12 @@ export function loadConfig(): Config {
     telegram = { botToken, allowedChatId };
   }
 
+  // --- Voice notes (optional) ---
+  const speechLanguage = env("SPEECH_LANGUAGE").toLowerCase();
+  if (speechLanguage && !/^[a-z]{2,3}$/.test(speechLanguage)) {
+    problems.push(`SPEECH_LANGUAGE must be a language code such as "en" (got "${speechLanguage}"), or empty to detect it.`);
+  }
+
   // --- Granted folders ---
   const allowedFolders: string[] = [];
   const foldersRaw = need(
@@ -142,6 +150,7 @@ export function loadConfig(): Config {
     anthropic,
     channel: channel as ChannelName,
     telegram,
+    speechLanguage,
     allowedFolders,
     maxSteps: 10,
     powershellExe: env("POWERSHELL_EXE") || "powershell.exe",

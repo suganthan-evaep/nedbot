@@ -163,6 +163,25 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 - Each approval covers that one call only. Pressing the button a second time does nothing.
 - If you don't answer within 5 minutes, the call is denied.
 - Messages sent while the app was not running are dropped on startup, so stale commands never run.
+- Forwarded messages are refused, because someone else may have written them. To use one, copy its text into your own message.
+
+### Voice notes
+
+Send the bot a voice note and it runs as a request. Speech is turned into text on your laptop by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) with the Whisper `small` model, so no speech-to-text company hears it. The recording does pass through Telegram, and the text goes to Claude like a typed message.
+
+Install it once. You need Python 3.12 or newer (tested with 3.15), and it downloads about 550 MB:
+
+```powershell
+npm run speech:setup
+```
+
+This creates `speech/.venv` and `speech/models`, both git-ignored. Restart the assistant and look for `Voice notes: on` in the terminal. To turn voice notes off, delete `speech/.venv`.
+
+- The bot first replies with `Heard: "..."`, then runs the request. Names are the likeliest thing to be misheard, so check that line, and check every approval prompt as usual.
+- Voice notes can be up to 5 minutes long. A short one takes about 5 seconds to transcribe.
+- The language is detected for each voice note. If it guesses wrong, set `SPEECH_LANGUAGE` in `.env`, for example `SPEECH_LANGUAGE=en`.
+- Recordings are kept in memory only, never saved or logged. The text is logged like a typed request.
+- The speech service listens on `127.0.0.1` only, needs a token that changes at every start, and stops with the assistant.
 
 ## Microsoft 365 (read-only)
 
@@ -260,6 +279,9 @@ If you aren't signed in or your sign-in has expired, run `npm run m365:login`. T
 | `src/mcp/config.ts` | Reads `mcp.config.json`. |
 | `src/mcp/tools.ts` | Turns MCP tools into registry tools: risk labels, approval details, password masking, `<untrusted_content>` wrapping. |
 | `src/mcp/tool-policy.ts` | Risk label for each MCP tool. Anything missing is blocked. |
+| `src/speech/service.ts` | Starts, restarts and stops the speech service, and sends it voice notes. |
+| `src/speech/setup.ts` | `npm run speech:setup`: Python environment and model download. |
+| `speech/server.py` | Local speech-to-text service (faster-whisper) with an OpenAI-style endpoint. |
 | `src/audit/log.ts` | Appends every event to `logs/audit.jsonl`, with secrets redacted and private content left out. |
 
 ### Audit log
@@ -277,6 +299,8 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `error`
 - `ignored_chat`
 - `mcp_server` (with an `action` field): server started, restarted, gave up, or had unlabeled tools blocked
+- `speech` (with an `action` field): speech service started, stopped or failed to start
+- `voice_note`: length, time taken and number of characters, or the error
 
 Browser calls also record `pageUrl` (and `targetUrl` for navigation) on `tool_proposed` and `policy_decision`.
 
