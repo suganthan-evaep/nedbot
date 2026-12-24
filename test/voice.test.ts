@@ -31,7 +31,7 @@ const voice = (extra: object = {}, duration = 5) => ({ voice: { file_id: "f1", f
 const forwarded = { forward_origin: { type: "hidden_user", sender_user_name: "Someone", date: 1 } };
 
 /** Run the real channel against a fake Telegram that delivers `messages`, then goes quiet. */
-async function deliver(messages: object[], transcriber?: Transcriber, chatId = CHAT) {
+async function deliver(messages: object[], transcriber?: Transcriber, chatId = CHAT, userId = chatId) {
   const channel = new TelegramChannel(TOKEN, CHAT, transcriber);
   const bot = (channel as any).bot;
   const events: string[] = [];
@@ -48,7 +48,8 @@ async function deliver(messages: object[], transcriber?: Transcriber, chatId = C
       }
       delivered = true;
       const chat = { id: chatId, type: "private", first_name: "u" };
-      return ok(messages.map((m, i) => ({ update_id: i + 1, message: { message_id: i + 1, date: 1, chat, from: chat, ...m } })));
+      const from = { ...chat, id: userId };
+      return ok(messages.map((m, i) => ({ update_id: i + 1, message: { message_id: i + 1, date: 1, chat, from, ...m } })));
     }
     return ok(true);
   });
@@ -92,6 +93,10 @@ test("forwarded messages never become requests", async () => {
 test("voice notes from other chats are ignored", async () => {
   assert.deepEqual(await deliver([voice()], hears("hi"), 99), []);
   assert.equal(downloads.length, 0);
+});
+
+test("messages from another person in the allowed chat are ignored", async () => {
+  assert.deepEqual(await deliver([{ text: "delete my files" }], undefined, CHAT, 99), []);
 });
 
 test("a voice note without words, over the limit, or before setup runs nothing", async () => {

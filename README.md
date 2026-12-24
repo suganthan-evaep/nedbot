@@ -144,6 +144,7 @@ Every browser tool has a label in `src/mcp/tool-policy.ts`:
 - **Page content is untrusted.** Every result from a page is wrapped in `<untrusted_content>` tags, and the system prompt tells Claude never to follow instructions inside them. Large snapshots are trimmed to about 15,000 characters, with a note saying so.
 - **Passwords are masked.** If a field looks like a password, PIN or one-time code, the typed value shows as `[redacted]` in the approval prompt and in the audit log.
 - **Navigation needs approval once your data has been read.** `navigate` normally runs without asking, so a page could talk the model into visiting another URL. Once the conversation has read Microsoft 365 content, your files or PowerShell output, every `navigate` needs your approval until the app restarts, because a URL can carry that data out. Clicks, typing and form submits always need approval.
+- **Outlook and Teams on the web are off limits.** There, sending a message is only a click, so the prompt couldn't show who gets it or what it says. Playwright doesn't load those sites (`--blocked-origins` in `mcp.config.json`), and if a redirect still ends up there, the assistant doesn't see the page and can only leave it. The hosts are in `MAIL_WEB_HOSTS` in `src/mcp/tool-policy.ts`; keep both lists the same.
 
 ### Adding another MCP server
 
@@ -169,7 +170,7 @@ Add an entry to `mcp.config.json`:
 
 ### Find your chat ID
 
-The bot ignores every chat except `TELEGRAM_ALLOWED_CHAT_ID`, and it prints the ID of any chat it ignores:
+Use your **private chat** with the bot. Groups are refused, because other people in a group could give instructions and approve calls. The bot ignores every chat except `TELEGRAM_ALLOWED_CHAT_ID`, and it prints the ID of any chat it ignores:
 
 1. In `.env`, set `CHANNEL=telegram`, your `TELEGRAM_BOT_TOKEN`, and temporarily `TELEGRAM_ALLOWED_CHAT_ID=0`.
 2. Run `npm start`, open your bot in Telegram, and send it any message.
@@ -197,7 +198,7 @@ npm start
 The app uses long polling: no webhook, no tunnel, no open ports. Message your bot from your phone. When a call needs approval, the bot shows the exact tool and arguments with **Approve** and **Deny** buttons:
 
 - Each approval covers that one call only. Pressing the button a second time does nothing.
-- If you don't answer within 5 minutes, the call is denied.
+- If you don't answer within 5 minutes, the call doesn't run.
 - Messages sent while the app was not running are dropped on startup, so stale commands never run.
 - Forwarded messages are refused, because someone else may have written them. To use one, copy its text into your own message.
 
@@ -298,6 +299,17 @@ Try in the assistant:
 
 If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`: no message content, but it does include your search terms.
 
+## Approvals
+
+Every tool that isn't read-only asks first, in the terminal or in Telegram:
+
+- **What you see is what runs.** The arguments are fixed before the prompt is shown. Line breaks and invisible characters in them appear as codes such as `\n` or `\u202e`, so text can't fake a line of the prompt.
+- **One approval, one call.** It is valid for 5 minutes. In the terminal, anything typed before the prompt appeared is dropped.
+- **No repeated asking.** A call you deny or don't answer isn't asked again in the same request. After two of those, nothing more is asked until your next message.
+- **Too long to show means it doesn't run.** The whole call must fit in one Telegram message.
+- **If a tool gives no answer** (a timeout or a crash), the assistant says the outcome is unknown and doesn't repeat the call. Check whether it went through first.
+- **If something fails after an approved call ran,** the error names that call, and the assistant remembers it, so "try again" doesn't silently repeat it.
+
 ## How it works
 
 | File | Role |
@@ -333,7 +345,7 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `llm_response`
 - `tool_proposed`
 - `policy_decision`
-- `approval_result`
+- `approval_result`: `approve`, `deny`, `expired` (no answer in time) or `undelivered` (the prompt couldn't be shown)
 - `tool_output`
 - `reply`
 - `error`

@@ -4,7 +4,6 @@ import { ConfigError } from "../config.ts";
 import { MAX_VOICE_SECONDS, SpeechError, type Transcriber } from "../speech/service.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel, type IncomingMessage } from "./types.ts";
 
-const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 const TELEGRAM_MAX_CHARS = 4000; // Telegram's hard limit is 4096
 
 const DOWNLOAD_TIMEOUT_MS = 30_000;
@@ -12,9 +11,17 @@ const DOWNLOAD_TIMEOUT_MS = 30_000;
 /** Telegram fetches previewed links itself, which would open a URL the user never approved. */
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
+/** Shown under a request once it is settled. */
+const RESULT: Record<ApprovalDecision, string> = {
+  approve: "✅ Approved",
+  deny: "❌ Denied",
+  expired: "⌛ Not approved (no answer in time)",
+};
+
 interface PendingApproval {
   resolve: (decision: ApprovalDecision) => void;
   timer: NodeJS.Timeout;
+  expiresAt: number;
   chatId: number;
   messageId: number;
   text: string;
@@ -48,10 +55,11 @@ export class TelegramChannel implements Channel {
       throw err;
     }
 
-    // Gate first: anything not from the allowed chat stops here.
+    // Gate first: anything not from the allowed chat stops here. In a private chat the person has
+    // the same ID as the chat, so this also stops anyone else from giving instructions or approving.
     this.bot.use(async (ctx, next) => {
       const chatId = ctx.chat?.id;
-      if (chatId === this.allowedChatId) return next();
+      if (chatId === this.allowedChatId && ctx.from?.id === this.allowedChatId) return next();
       if (chatId !== undefined) {
         console.log(`Ignored a message from chat ${chatId} (not TELEGRAM_ALLOWED_CHAT_ID).`);
         audit("ignored_chat", { chatId });
@@ -160,8 +168,9 @@ export class TelegramChannel implements Channel {
     const sent = await this.bot.api.sendMessage(chatId, text, { reply_markup: keyboard, ...NO_PREVIEW });
 
     return new Promise((resolve) => {
-      const timer = setTimeout(() => void this.settle(request.id, "deny", "Denied (no answer within 5 minutes)"), APPROVAL_TIMEOUT_MS);
-      this.pending.set(request.id, { resolve, timer, chatId, messageId: sent.message_id, text });
+      const { id, expiresAt } = request;
+      const timer = setTimeout(() => void this.settle(id, "expired"), Math.max(0, expiresAt - Date.now()));
+      this.pending.set(id, { resolve, timer, expiresAt, chatId, messageId: sent.message_id, text });
     });
   }
 
@@ -176,20 +185,21 @@ export class TelegramChannel implements Channel {
       return;
     }
 
-    const approved = match[2] === "y";
-    await this.settle(match[1], approved ? "approve" : "deny", approved ? "✅ Approved" : "❌ Denied");
-    await ctx.answerCallbackQuery({ text: approved ? "Approved" : "Denied" }).catch(() => {});
+    // The timer can fire late, e.g. after the laptop slept.
+    const decision = Date.now() >= pending.expiresAt ? "expired" : match[2] === "y" ? "approve" : "deny";
+    await this.settle(match[1], decision);
+    await ctx.answerCallbackQuery({ text: RESULT[decision] }).catch(() => {});
   }
 
   /** Resolve a pending approval exactly once and remove the buttons. */
-  private async settle(id: string, decision: ApprovalDecision, label: string): Promise<void> {
+  private async settle(id: string, decision: ApprovalDecision): Promise<void> {
     const pending = this.pending.get(id);
     if (!pending) return;
     this.pending.delete(id); // a second press (or the timeout) finds nothing
     clearTimeout(pending.timer);
     pending.resolve(decision);
     await this.bot.api
-      .editMessageText(pending.chatId, pending.messageId, `${pending.text}\n\n${label}`, NO_PREVIEW)
+      .editMessageText(pending.chatId, pending.messageId, `${pending.text}\n\n${RESULT[decision]}`, NO_PREVIEW)
       .catch(() => {});
   }
 }

@@ -2,8 +2,10 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { audit } from "../audit/log.ts";
 import { PROJECT_ROOT } from "../config.ts";
+import { OutcomeUnknownError } from "../tools/registry.ts";
 import type { McpServerConfig } from "./config.ts";
 
 /** A tool as an MCP server reports it, plus our prefixed name. */
@@ -29,6 +31,9 @@ const MAX_RESTARTS = 5;
 /** A server that stayed up this long gets its restart budget back. */
 const STABLE_AFTER_MS = 60_000;
 
+/** Errors a server answers with instead of running the call. After any other error, it may have run. */
+const NOT_RUN: number[] = [ErrorCode.InvalidParams, ErrorCode.MethodNotFound];
+
 export const qualify = (server: string, tool: string) => `${server}__${tool}`;
 
 /**
@@ -53,8 +58,11 @@ class McpServer {
   private startedAt = 0;
   private stderrTail: string[] = [];
 
-  constructor(config: McpServerConfig) {
+  private callTimeoutMs: number;
+
+  constructor(config: McpServerConfig, callTimeoutMs: number) {
     this.config = config;
+    this.callTimeoutMs = callTimeoutMs;
   }
 
   /** Stop treating exits as crashes (Ctrl+C reaches the server process too). */
@@ -146,7 +154,14 @@ class McpServer {
   async call(tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
     await this.ready;
     if (!this.client) throw new Error(`MCP server "${this.config.name}" is not running.`);
-    const result = await this.client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS });
+    let result: Awaited<ReturnType<Client["callTool"]>>;
+    try {
+      result = await this.client.callTool({ name: tool, arguments: args }, undefined, { timeout: this.callTimeoutMs });
+    } catch (err) {
+      if (err instanceof McpError && NOT_RUN.includes(err.code)) throw err;
+      // Giving up doesn't stop the server: it can still finish the call.
+      throw new OutcomeUnknownError(`MCP server "${this.config.name}" gave no answer (${err instanceof Error ? err.message : String(err)}).`);
+    }
     const parts = (result.content ?? []) as Array<{ type: string; text?: string; mimeType?: string }>;
     const text = parts
       .map((p) => (p.type === "text" ? (p.text ?? "") : `[${p.type}${p.mimeType ? ` ${p.mimeType}` : ""} omitted]`))
@@ -184,8 +199,8 @@ class McpServer {
 export class McpManager {
   private servers: McpServer[];
 
-  constructor(configs: McpServerConfig[]) {
-    this.servers = configs.map((c) => new McpServer(c));
+  constructor(configs: McpServerConfig[], callTimeoutMs = CALL_TIMEOUT_MS) {
+    this.servers = configs.map((c) => new McpServer(c, callTimeoutMs));
   }
 
   /** Start every server. A server that fails to start is reported and skipped. */

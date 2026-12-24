@@ -17,6 +17,8 @@ export interface Tool {
   run(args: ToolArgs): Promise<string>;
   /** Risk for this particular call, when it depends on the arguments. Defaults to `risk`. */
   riskFor?(args: ToolArgs): RiskLabel;
+  /** Why this call may never run, whatever the user says. Undefined: it may. The reason goes to the model. */
+  refuse?(args: ToolArgs): string | undefined;
   /** Extra lines for the approval prompt (page URL, element, typed text, ...). */
   approvalDetails?(args: ToolArgs): string[];
   /** Arguments as they may be logged or displayed, with secrets such as passwords masked. */
@@ -33,6 +35,9 @@ export interface Tool {
 
 /** Thrown by tools for expected failures (bad path, not found, ...). Sent back to the model. */
 export class ToolError extends Error {}
+
+/** Thrown when a call was sent but no answer came back: it may or may not have taken effect. */
+export class OutcomeUnknownError extends Error {}
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();

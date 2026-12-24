@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { audit, omitted } from "../audit/log.ts";
 import type { Channel, IncomingMessage } from "../channels/types.ts";
 import type { LLMProvider, Message } from "../llm/types.ts";
-import { executeToolCall, loggableArgs, type ConversationState } from "../policy/policy.ts";
+import { executeToolCall, loggableArgs, RequestState, type ConversationState } from "../policy/policy.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 
 const MAX_HISTORY_MESSAGES = 30;
@@ -62,6 +62,7 @@ export class Agent {
     const requestId = randomUUID();
     const history = this.histories.get(message.conversationId) ?? [];
     const startLength = history.length;
+    const request = new RequestState();
     audit("request", { requestId, channel: channel.name, conversationId: message.conversationId, text: message.text });
 
     history.push({ role: "user", text: message.text });
@@ -100,6 +101,7 @@ export class Agent {
               channel,
               registry: this.registry,
               state: this.state(message.conversationId),
+              request,
             }),
           );
         }
@@ -113,7 +115,25 @@ export class Agent {
     } catch (err) {
       // Roll back this request so a half-finished exchange doesn't break the next one.
       history.length = startLength;
-      throw err;
+      const ran = request.started.filter((s) => s.outcome !== "failed");
+      if (ran.length === 0) throw err;
+
+      // But never forget an action that took effect: "try again" would then do it twice.
+      const list = (describe: (s: (typeof ran)[number]) => string) =>
+        ran.map((s) => `- ${describe(s)}${s.outcome === "unknown" ? " (outcome unknown: it may have taken effect)" : ""}`).join("\n");
+      history.push(
+        { role: "user", text: message.text },
+        {
+          role: "assistant",
+          text:
+            "An error stopped me before I finished this request. These approved actions already ran. " +
+            `I must not repeat them unless the user confirms that they want them done again:\n${list((s) => `${s.tool} ${JSON.stringify(s.args)}`)}`,
+          toolCalls: [],
+        },
+      );
+      this.save(message.conversationId, history);
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(`${reason}\n\nThese approved actions already ran before the error, so check them before you ask again:\n${list((s) => s.tool)}`);
     }
   }
 
