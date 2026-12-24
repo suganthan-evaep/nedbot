@@ -2,7 +2,7 @@ import { addSecret } from "../audit/log.ts";
 import type { JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
 import { ToolError, trimOutput, wrapUntrusted, type RiskLabel, type Tool, type ToolArgs } from "../tools/registry.ts";
 import type { McpManager, McpToolInfo } from "./client.ts";
-import { OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
+import { MAIL_WEB_HOSTS, OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
 
 /** Cap on what one MCP result may add to Claude's context. */
 const MAX_OUTPUT_CHARS = 15_000;
@@ -51,6 +51,27 @@ class PageTracker {
     if (matches.length > 0) this.url = matches[matches.length - 1][1];
   }
 }
+
+/** The host an address leads to. Like the browser, accepts one without "https://". Empty if there is none. */
+function hostOf(address: string): string {
+  for (const candidate of [address, `https://${address}`]) {
+    const host = URL.canParse(candidate) ? new URL(candidate).hostname : "";
+    if (host) return host.toLowerCase().replace(/\.$/, "");
+  }
+  return "";
+}
+
+function isMailWeb(address: string): boolean {
+  const host = hostOf(address);
+  return MAIL_WEB_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
+const MAIL_WEB_REFUSED =
+  "Outlook and Teams on the web are off limits in the browser, because an approval there can't show who a message goes to. " +
+  "Use the m365 tools if they can do this; otherwise tell the user to do it themselves.";
+
+/** Browser tools that can leave a page without acting on it. */
+const LEAVES_PAGE = new Set(["browser_navigate", "browser_navigate_back", "browser_tabs"]);
 
 /** Arguments with secret values masked, for approval prompts and the audit log. */
 function maskArgs(args: ToolArgs): Record<string, unknown> {
@@ -116,6 +137,7 @@ export function buildMcpTools(
     if (rule === undefined) unlabeled.push(info.qualifiedName);
     const page = pages.get(info.server) ?? new PageTracker();
     pages.set(info.server, page);
+    const inBrowser = info.server === "playwright";
 
     const baseRisk: RiskLabel = rule === undefined ? "blocked" : typeof rule === "function" ? "interact" : rule;
 
@@ -127,8 +149,13 @@ export function buildMcpTools(
       riskFor: typeof rule === "function" ? (args) => rule(args as Record<string, unknown>) : undefined,
       private: PRIVATE_SERVERS.has(info.server),
       outbound: OUTBOUND_TOOLS.has(info.qualifiedName),
+      refuse(args) {
+        if (!inBrowser) return undefined;
+        const onMailWeb = page.url !== null && isMailWeb(page.url) && !LEAVES_PAGE.has(info.name);
+        return onMailWeb || isMailWeb(str(args.url)) ? MAIL_WEB_REFUSED : undefined;
+      },
       displayArgs: maskArgs,
-      approvalDetails: (args) => approvalLines(info, args, page),
+      approvalDetails: (args) => (inBrowser ? approvalLines(info, args, page) : []),
       auditContext: (args) => ({
         pageUrl: page.url,
         ...(info.name === "browser_navigate" && typeof args.url === "string" ? { targetUrl: args.url } : {}),
@@ -137,7 +164,13 @@ export function buildMcpTools(
         // From here on, these values are scrubbed from every log line (the server echoes them back).
         for (const s of secretValues(args)) addSecret(s);
         const result = await manager.call(info.server, info.name, args as Record<string, unknown>);
-        page.update(result.text);
+        if (inBrowser) {
+          // Console output is the page's own text, so it could contain a fake "Page URL" line.
+          if (info.name !== "browser_console_messages") page.update(result.text);
+          if (page.url !== null && isMailWeb(page.url)) {
+            return `The browser is now on Outlook or Teams, so the page is not shown. ${MAIL_WEB_REFUSED} To go on browsing, navigate to another site.`;
+          }
+        }
         const wrapped = wrapUntrusted(info.qualifiedName, trimForModel(result.text));
         if (result.isError) throw new ToolError(wrapped);
         return wrapped;

@@ -26,6 +26,21 @@ export const PRIVATE_SERVERS: ReadonlySet<string> = new Set(["m365"]);
  */
 export const OUTBOUND_TOOLS: ReadonlySet<string> = new Set(["playwright__browser_navigate"]);
 
+/**
+ * Outlook and Teams on the web are off limits in the browser: there, sending a message is only a
+ * click, so the approval prompt couldn't show who gets it or what it says. Subdomains are included.
+ * `--blocked-origins` in mcp.config.json lists the same hosts, so Playwright doesn't load them either.
+ */
+export const MAIL_WEB_HOSTS: readonly string[] = [
+  "outlook.office.com",
+  "outlook.office365.com",
+  "outlook.live.com",
+  "outlook.cloud.microsoft",
+  "teams.microsoft.com",
+  "teams.live.com",
+  "teams.cloud.microsoft",
+];
+
 export const MCP_TOOL_POLICY: Record<string, McpRule> = {
   // --- Playwright MCP (@playwright/mcp 0.0.86) ---------------------------------
   // read

@@ -4,16 +4,19 @@ import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Chann
 
 export class CliChannel implements Channel {
   readonly name = "cli";
-  private rl = readline.createInterface({ input: stdin, output: stdout });
+  private rl: readline.Interface;
   /** Resolves when input ends (Ctrl+C, Ctrl+D, end of piped input). A pending question() never settles then. */
-  private closed = new Promise<null>((resolve) => this.rl.once("close", () => resolve(null)));
+  private closed: Promise<null>;
 
-  /** Ask a question; null if the input closed instead. */
-  private ask(prompt: string): Promise<string | null> {
-    return Promise.race([this.rl.question(prompt).catch(() => null), this.closed]);
+  /** Ask a question; null if the input closed or `signal` stopped the question instead. */
+  private ask(prompt: string, signal?: AbortSignal): Promise<string | null> {
+    return Promise.race([this.rl.question(prompt, { signal }).catch(() => null), this.closed]);
   }
 
-  constructor() {
+  /** The streams can be replaced in tests. */
+  constructor(input: NodeJS.ReadableStream = stdin, output: NodeJS.WritableStream = stdout, terminal?: boolean) {
+    this.rl = readline.createInterface({ input, output, terminal });
+    this.closed = new Promise((resolve) => this.rl.once("close", () => resolve(null)));
     // Ctrl+C closes the input; receive() then returns and the app shuts down cleanly
     // (closing the MCP servers and the browser) instead of exiting on the spot.
     this.rl.on("SIGINT", () => {
@@ -42,12 +45,29 @@ export class CliChannel implements Channel {
 
   async requestApproval(_conversationId: string, request: ApprovalRequest): Promise<ApprovalDecision> {
     console.log(`\n${formatApproval(request)}`);
-    while (true) {
-      const raw = await this.ask("Approve this exact call? [y/n] ");
-      if (raw === null) return "deny"; // input closed while waiting
-      const answer = raw.trim().toLowerCase();
-      if (answer === "y" || answer === "yes") return "approve";
-      if (answer === "n" || answer === "no") return "deny";
+    // Drop anything typed before this prompt appeared, so it can't count as the answer.
+    // Key presses only exist in a real terminal, not with piped input.
+    if (this.rl.terminal) {
+      this.rl.write(null, { ctrl: true, name: "e" }); // go to the end of the line
+      this.rl.write(null, { ctrl: true, name: "u" }); // and clear it
+    }
+
+    const expiry = new AbortController();
+    const timer = setTimeout(() => expiry.abort(), Math.max(0, request.expiresAt - Date.now()));
+    try {
+      while (true) {
+        const raw = await this.ask("Approve this exact call? [y/n] ", expiry.signal);
+        if (expiry.signal.aborted) {
+          console.log("\nNo answer in time, so this call will not run.");
+          return "expired";
+        }
+        if (raw === null) return "deny"; // input closed while waiting
+        const answer = raw.trim().toLowerCase();
+        if (answer === "y" || answer === "yes") return "approve";
+        if (answer === "n" || answer === "no") return "deny";
+      }
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

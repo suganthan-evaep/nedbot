@@ -15,9 +15,11 @@ export interface ApprovalRequest {
   args: Readonly<Record<string, unknown>>;
   /** Extra context lines, e.g. the page URL and the element for browser tools. */
   details?: string[];
+  /** When the request stops being valid (epoch milliseconds). No answer by then means "expired". */
+  expiresAt: number;
 }
 
-export type ApprovalDecision = "approve" | "deny";
+export type ApprovalDecision = "approve" | "deny" | "expired";
 
 export interface Channel {
   readonly name: string;
@@ -28,13 +30,24 @@ export interface Channel {
   requestApproval(conversationId: string, request: ApprovalRequest): Promise<ApprovalDecision>;
 }
 
+/**
+ * Show line breaks, invisible characters and text-direction marks as codes, so text written by the
+ * model or a web page can't add lines to the prompt or make it read differently from what will run.
+ */
+function plain(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) =>
+    c === "\n" ? "\\n" : `\\u${c.codePointAt(0)!.toString(16).padStart(4, "0")}`,
+  );
+}
+
 /** The text every channel shows when asking for approval: the exact tool and arguments. */
 export function formatApproval(request: ApprovalRequest): string {
   return [
     `Approval needed (risk: ${request.risk})`,
     `Tool: ${request.toolName}`,
-    ...(request.details ?? []),
+    ...(request.details ?? []).map(plain),
     `Arguments:`,
-    JSON.stringify(request.args, null, 2),
+    // JSON already shows line breaks inside values as \n; the ones left are its own layout.
+    ...JSON.stringify(request.args, null, 2).split("\n").map(plain),
   ].join("\n");
 }

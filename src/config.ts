@@ -104,6 +104,11 @@ export function loadConfig(): Config {
         `TELEGRAM_ALLOWED_CHAT_ID must be a number (got "${chatIdRaw}").`,
       );
     }
+    if (allowedChatId < 0) {
+      problems.push(
+        "TELEGRAM_ALLOWED_CHAT_ID is a group. Use the ID of your private chat with the bot (a positive number): in a group, other people could approve calls.",
+      );
+    }
     telegram = { botToken, allowedChatId };
   }
 
