@@ -9,7 +9,7 @@ const MAX_APPROVAL_ARGS_CHARS = 3000;
 
 /** Safety state of one conversation. Kept until the app restarts. */
 export interface ConversationState {
-  /** True once a private tool (mail, calendar, chats) has returned content. */
+  /** True once a private tool (mail, calendar, chats, documents) has returned content. */
   sawPrivate: boolean;
   /** True once a tool has returned data from this computer (files, command output). */
   sawLocalData: boolean;

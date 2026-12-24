@@ -1,6 +1,7 @@
 node_modules/
 .env
 logs/
+data/
 browser-profile/
 browser-output/
 .playwright-mcp/

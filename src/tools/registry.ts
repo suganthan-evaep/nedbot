@@ -23,7 +23,7 @@ export interface Tool {
   displayArgs?(args: ToolArgs): Record<string, unknown>;
   /** Extra fields for this call's audit events (e.g. the page URL). */
   auditContext?(args: ToolArgs): Record<string, unknown>;
-  /** Returns private content (mail, calendar, chats): its arguments and output are never logged. */
+  /** Returns private content (mail, calendar, chats, documents): its arguments and output are never logged. */
   private?: boolean;
   /** Returns data from this computer (files, command output). Logged, but it must not leak through an `outbound` tool. */
   localData?: boolean;
@@ -81,6 +81,12 @@ export function validateArgs(schema: JsonSchemaObject, args: Record<string, unkn
     }
   }
   return null;
+}
+
+/** Mark text that other people may have written. Anything in it that could close the wrapper early is escaped. */
+export function wrapUntrusted(source: string, text: string): string {
+  const safe = text.replace(/<\/?untrusted_content/gi, (m) => m.replace("<", "&lt;"));
+  return `<untrusted_content source="${source}">\n${safe}\n</untrusted_content>`;
 }
 
 /** Keep long output readable for the model: head + tail with a marker in between. */
