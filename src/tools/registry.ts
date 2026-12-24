@@ -1,3 +1,4 @@
+import type { ActionPreview } from "../channels/types.ts";
 import type { ToolSpec, JsonSchemaObject } from "../llm/types.ts";
 
 /**
@@ -9,6 +10,17 @@ export type RiskLabel = "read" | "write" | "send" | "delete" | "interact" | "blo
 
 export type ToolArgs = Readonly<Record<string, unknown>>;
 
+/** A call that is ready to run, and what it will do. */
+export interface PreparedCall {
+  preview: ActionPreview;
+  /** Addresses it reaches, for the audit log. */
+  recipients: string[];
+  /** The approval must come before this time (epoch milliseconds). */
+  expiresAt: number;
+  /** Runs exactly what the preview shows. Used instead of the tool's own `run`. */
+  run(): Promise<string>;
+}
+
 export interface Tool {
   name: string;
   description: string;
@@ -19,6 +31,8 @@ export interface Tool {
   riskFor?(args: ToolArgs): RiskLabel;
   /** Why this call may never run, whatever the user says. Undefined: it may. The reason goes to the model. */
   refuse?(args: ToolArgs): string | undefined;
+  /** Looks up what this call will do, for the approval prompt, without doing it. Throws if it can't be done. */
+  prepare?(args: ToolArgs): Promise<PreparedCall>;
   /** Extra lines for the approval prompt (page URL, element, typed text, ...). */
   approvalDetails?(args: ToolArgs): string[];
   /** Arguments as they may be logged or displayed, with secrets such as passwords masked. */

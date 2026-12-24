@@ -2,7 +2,7 @@
  * Risk labels for MCP tools, keyed by "<server>__<tool>".
  *
  *   read      runs without asking
- *   interact  needs approval for each call
+ *   write, send, interact   need approval for each call
  *   blocked   never runs
  *
  * Any tool NOT listed here is blocked, and a warning names it at startup. So when a
@@ -11,7 +11,7 @@
  *
  * Playwright's `filename` argument (which writes files to disk) is never offered to the model.
  */
-export type McpRisk = "read" | "interact" | "blocked";
+export type McpRisk = "read" | "write" | "send" | "interact" | "blocked";
 
 /** A fixed label, or one that depends on the call's arguments. */
 export type McpRule = McpRisk | ((args: Record<string, unknown>) => McpRisk);
@@ -75,10 +75,17 @@ export const MCP_TOOL_POLICY: Record<string, McpRule> = {
   playwright__browser_resize: "blocked",
   playwright__browser_emulate_media: "blocked",
 
-  // --- m365-mcp (../m365-mcp-server, started with --read-only) -----------------
+  // --- m365-mcp (../m365-mcp-server) -------------------------------------------
+  // The write and send tools exist only if they are switched on in .env.
   m365__mail_search: "read",
   m365__mail_read: "read",
   m365__calendar_list: "read",
   m365__teams_list_chats: "read",
   m365__teams_read_chat: "read",
+  m365__mail_create_draft: "write",
+  m365__mail_create_reply_draft: "write",
+  m365__mail_send: "send",
+  m365__mail_send_draft: "send",
+  m365__teams_send_chat_message: "send",
+  m365__prepare_action: "blocked", // the app calls it itself, to show what a call will do
 };

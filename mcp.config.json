@@ -21,11 +21,15 @@
     {
       "name": "m365",
       "command": "node",
-      "args": ["../m365-mcp-server/dist/cli.js", "--read-only"],
+      "args": ["../m365-mcp-server/dist/cli.js"],
       "env": {
         "M365_CLIENT_ID": "${M365_CLIENT_ID:-}",
-        "M365_TENANT_ID": "${M365_TENANT_ID:-}"
+        "M365_TENANT_ID": "${M365_TENANT_ID:-}",
+        "M365_ALLOW_DRAFTS": "${M365_ALLOW_DRAFTS:-}",
+        "M365_ALLOW_SEND": "${M365_ALLOW_SEND:-}",
+        "M365_ALLOWED_RECIPIENT_DOMAINS": "${M365_ALLOWED_RECIPIENT_DOMAINS:-}"
       },
+      "approvalKeyEnv": "M365_APPROVAL_KEY",
       "enabled": true
     }
   ]

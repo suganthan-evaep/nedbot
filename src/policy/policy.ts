@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { audit, omitted, redact } from "../audit/log.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel } from "../channels/types.ts";
 import type { ToolCall, ToolResult } from "../llm/types.ts";
-import { OutcomeUnknownError, ToolError, validateArgs, type Tool, type ToolArgs, type ToolRegistry } from "../tools/registry.ts";
+import { OutcomeUnknownError, ToolError, validateArgs, type PreparedCall, type Tool, type ToolArgs, type ToolRegistry } from "../tools/registry.ts";
 
 /**
  * Longest approval prompt. A longer one can't be shown in full in one Telegram message
@@ -78,6 +78,7 @@ const NOT_APPROVED: Record<Exclude<ApprovalDecision, "approve"> | "undelivered",
  * - Everything else (`write`, `send`, `delete`, `interact`) needs approval through the active channel.
  * - The approved arguments are a frozen copy: exactly what the user saw is what runs,
  *   and the approval is used for this one call only (never cached or reused).
+ * - A tool that can `prepare` says exactly what the call will do; that is what the user approves and what runs.
  * - An approval counts only until it expires, whichever channel it came through.
  * - A call that wasn't approved, or whose outcome is unknown, isn't asked again in the same request.
  */
@@ -120,6 +121,7 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
   const needsApproval = risk !== "read";
   const key = callKey(tool, args);
   let started: RequestState["started"][number] | undefined;
+  let prepared: PreparedCall | undefined;
 
   if (!needsApproval) {
     audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk, decision: "allow", reason: "read_only", ...context });
@@ -133,6 +135,12 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
       );
     }
 
+    try {
+      prepared = await tool.prepare?.(args);
+    } catch (err) {
+      return deny("cannot_prepare", redact(err instanceof Error ? err.message : String(err)));
+    }
+
     const approval: ApprovalRequest = {
       id: randomUUID(),
       toolName: tool.name,
@@ -144,13 +152,14 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
           : []),
         ...(tool.approvalDetails?.(args) ?? []),
       ],
-      expiresAt: Date.now() + APPROVAL_MINUTES * 60_000,
+      preview: prepared?.preview,
+      expiresAt: Math.min(Date.now() + APPROVAL_MINUTES * 60_000, prepared?.expiresAt ?? Infinity),
     };
     if (formatApproval(approval).length > MAX_PROMPT_CHARS) {
       return deny("args_too_long_to_review", "This call is too long to show the user in full for approval, so it did not run. Split the work into smaller calls.");
     }
 
-    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk, decision: "needs_approval", ...(mayLeak ? { reason: "may_leak_data" } : {}), ...context });
+    audit("policy_decision", { requestId, callId: call.id, tool: tool.name, risk, decision: "needs_approval", ...(mayLeak ? { reason: "may_leak_data" } : {}), ...(prepared ? { recipients: prepared.recipients } : {}), ...context });
 
     let decision: ApprovalDecision | "undelivered";
     try {
@@ -175,7 +184,7 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
 
   let result: ToolResult;
   try {
-    const output = await tool.run(args);
+    const output = await (prepared ? prepared.run() : tool.run(args));
     if (tool.private) ctx.state.sawPrivate = true;
     if (tool.localData) ctx.state.sawLocalData = true;
     if (started) started.outcome = "done";

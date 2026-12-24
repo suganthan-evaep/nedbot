@@ -6,6 +6,17 @@ export interface IncomingMessage {
   text: string;
 }
 
+/** What a call will really do, looked up by the tool itself. */
+export interface ActionPreview {
+  /** What will happen, e.g. "SEND this email". */
+  action: string;
+  fields: Array<{ label: string; value: string }>;
+  /** The exact text that is saved or sent. */
+  body: string;
+  /** Warnings and other things to know before deciding. */
+  notes: string[];
+}
+
 export interface ApprovalRequest {
   /** Unique per proposed call. An approval is valid for this one call only. */
   id: string;
@@ -15,6 +26,8 @@ export interface ApprovalRequest {
   args: Readonly<Record<string, unknown>>;
   /** Extra context lines, e.g. the page URL and the element for browser tools. */
   details?: string[];
+  /** Shown instead of the arguments, for tools that can say exactly who gets what. */
+  preview?: ActionPreview;
   /** When the request stops being valid (epoch milliseconds). No answer by then means "expired". */
   expiresAt: number;
 }
@@ -40,12 +53,24 @@ function plain(text: string): string {
   );
 }
 
-/** The text every channel shows when asking for approval: the exact tool and arguments. */
+/** The text every channel shows when asking for approval: the exact tool, and its arguments or preview. */
 export function formatApproval(request: ApprovalRequest): string {
+  const heading = [`Approval needed (risk: ${request.risk})`, `Tool: ${request.toolName}`, ...(request.details ?? []).map(plain)];
+  if (request.preview) {
+    const { action, fields, body, notes } = request.preview;
+    return [
+      ...heading,
+      "",
+      plain(action),
+      ...fields.map((f) => plain(`${f.label}: ${f.value}`)),
+      ...notes.map(plain),
+      "Text:",
+      // The bar marks every line of the text, so none of them can pass for a line of the prompt.
+      ...body.split("\n").map((line) => `| ${plain(line)}`),
+    ].join("\n");
+  }
   return [
-    `Approval needed (risk: ${request.risk})`,
-    `Tool: ${request.toolName}`,
-    ...(request.details ?? []).map(plain),
+    ...heading,
     `Arguments:`,
     // JSON already shows line breaks inside values as \n; the ones left are its own layout.
     ...JSON.stringify(request.args, null, 2).split("\n").map(plain),

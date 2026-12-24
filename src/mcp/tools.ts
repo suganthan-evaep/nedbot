@@ -1,7 +1,7 @@
 import { addSecret } from "../audit/log.ts";
 import type { JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
 import { ToolError, trimOutput, wrapUntrusted, type RiskLabel, type Tool, type ToolArgs } from "../tools/registry.ts";
-import type { McpManager, McpToolInfo } from "./client.ts";
+import type { McpCallResult, McpManager, McpToolInfo } from "./client.ts";
 import { MAIL_WEB_HOSTS, OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
 
 /** Cap on what one MCP result may add to Claude's context. */
@@ -10,8 +10,9 @@ const MAX_OUTPUT_CHARS = 15_000;
 /**
  * Arguments we never expose. Playwright's `filename` makes read tools (snapshot, screenshot,
  * console messages, ...) write files to disk, so with it they wouldn't be read-only any more.
+ * `approval` is the proof that the user approved a call, which only the app may give.
  */
-const HIDDEN_ARGS = new Set(["filename"]);
+const HIDDEN_ARGS = new Set(["filename", "approval"]);
 
 /** Field descriptions that look like a password or other secret input. */
 const SECRET_FIELD = /pass(word|code|phrase)?|pwd|\bpin\b|otp|one[- ]?time|2fa|mfa|cvv|cvc|security code|secret|type=["']?password/i;
@@ -141,6 +142,14 @@ export function buildMcpTools(
 
     const baseRisk: RiskLabel = rule === undefined ? "blocked" : typeof rule === "function" ? "interact" : rule;
 
+    const toModel = (result: McpCallResult): string => {
+      const wrapped = wrapUntrusted(info.qualifiedName, trimForModel(result.text));
+      if (result.isError) throw new ToolError(wrapped);
+      return wrapped;
+    };
+    // Tools that take an `approval` only run what was prepared first, so the user sees what the server will really do.
+    const canPrepare = "approval" in ((info.inputSchema.properties ?? {}) as object);
+
     return {
       name: info.qualifiedName,
       description: info.description,
@@ -154,6 +163,15 @@ export function buildMcpTools(
         const onMailWeb = page.url !== null && isMailWeb(page.url) && !LEAVES_PAGE.has(info.name);
         return onMailWeb || isMailWeb(str(args.url)) ? MAIL_WEB_REFUSED : undefined;
       },
+      prepare:
+        canPrepare ?
+          async (args) => {
+            const action = await manager.prepare(info.server, info.name, args as Record<string, unknown>).catch((err) => {
+              throw err instanceof ToolError ? new ToolError(wrapUntrusted(info.qualifiedName, err.message)) : err;
+            });
+            return { ...action, run: async () => toModel(await action.run()) };
+          }
+        : undefined,
       displayArgs: maskArgs,
       approvalDetails: (args) => (inBrowser ? approvalLines(info, args, page) : []),
       auditContext: (args) => ({
@@ -171,9 +189,7 @@ export function buildMcpTools(
             return `The browser is now on Outlook or Teams, so the page is not shown. ${MAIL_WEB_REFUSED} To go on browsing, navigate to another site.`;
           }
         }
-        const wrapped = wrapUntrusted(info.qualifiedName, trimForModel(result.text));
-        if (result.isError) throw new ToolError(wrapped);
-        return wrapped;
+        return toModel(result);
       },
     };
   });
