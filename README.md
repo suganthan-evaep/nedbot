@@ -220,9 +220,9 @@ This creates `speech/.venv` and `speech/models`, both git-ignored. Restart the a
 - Recordings are kept in memory only, never saved or logged. The text is logged like a typed request.
 - The speech service listens on `127.0.0.1` only, needs a token that changes at every start, and stops with the assistant.
 
-## Microsoft 365 (read-only)
+## Microsoft 365
 
-The assistant can read your mail, calendar and Teams chats through the [m365-mcp server](../m365-mcp-server/README.md), a separate project expected in the folder next to this one. It needs Node.js 24 or newer and a build (`pnpm install`, then `pnpm build`). `mcp.config.json` starts it with `--read-only`.
+The assistant can read your mail, calendar and Teams chats. If you switch it on, it can also write email drafts and send email and Teams messages. It uses the [m365-mcp server](../m365-mcp-server/README.md), a separate project expected in the folder next to this one. It needs Node.js 24 or newer and a build (`pnpm install`, then `pnpm build`). Only reading is on by default.
 
 The server calls Microsoft Graph with **delegated** permissions: it acts as you and sees only what you can see. Sign-in uses the device code flow, so no client secret is stored anywhere.
 
@@ -271,11 +271,9 @@ To sign out and clear the cache:
 npm run m365:logout
 ```
 
-The server's README explains how to turn on more than reading. Its flags in `mcp.config.json` and in the `m365:login` script must match, and new tools need a label in `src/mcp/tool-policy.ts`.
-
 ### 3. Microsoft 365 tools
 
-All are labelled `read` in `src/mcp/tool-policy.ts`, so they run without an approval prompt. If `M365_CLIENT_ID` or `M365_TENANT_ID` is empty, the server doesn't start: you get a warning and the assistant runs without these tools. To hide the warning, set `"enabled": false` for `m365` in `mcp.config.json`.
+These are labelled `read` in `src/mcp/tool-policy.ts`, so they run without an approval prompt. If `M365_CLIENT_ID` or `M365_TENANT_ID` is empty, the server doesn't start: you get a warning and the assistant runs without these tools. To hide the warning, set `"enabled": false` for `m365` in `mcp.config.json`.
 
 | Tool | What it returns | Permission |
 |---|---|---|
@@ -297,13 +295,65 @@ Try in the assistant:
 
 **Link previews are off in Telegram**, because Telegram would open the links itself.
 
-If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`: no message content, but it does include your search terms.
+If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`: no message content, but it does include your search terms and the recipients of what you send.
+
+### 4. Drafts and sending (off by default)
+
+1. Add these delegated permissions to the app registration, and have an admin grant consent if your organization requires it:
+
+   | Permission | For |
+   |---|---|
+   | `Mail.ReadWrite` | Drafts and reply drafts |
+   | `Mail.Send` | Sending email |
+   | `ChatMessage.Send` | Sending Teams messages |
+
+2. Switch on what you want in `.env`:
+
+   ```
+   M365_ALLOW_DRAFTS=1
+   M365_ALLOW_SEND=1
+   M365_ALLOWED_RECIPIENT_DOMAINS=example.com,example.org
+   ```
+
+   Sending needs the list of domains, and nothing is sent to any other. For a Teams chat, everyone in it must be in one of them. Chats with a bot are refused.
+
+3. Run `npm run m365:login` again to accept the new permissions, then restart the assistant.
+
+| Tool | What it does | Label |
+|---|---|---|
+| `m365__mail_create_draft` | Saves a new email in Drafts | `write` |
+| `m365__mail_create_reply_draft` | Saves a reply (or reply to all) in Drafts, with the earlier messages quoted | `write` |
+| `m365__mail_send` | Sends a new email | `send` |
+| `m365__mail_send_draft` | Sends a draft exactly as it is, including one you wrote in Outlook | `send` |
+| `m365__teams_send_chat_message` | Sends a message to an existing Teams chat, or to your chat with yourself | `send` |
+
+Every one of these asks you first. The prompt shows what the server looked up itself: the real recipients, the subject, the text and any attachments:
+
+```
+Approval needed (risk: send)
+Tool: m365__mail_send_draft
+
+SEND this draft
+To: ann@example.com (Ann Lee)
+Subject: Budget
+Attachments (1): budget.xlsx (20 KB)
+Text:
+| Here are the numbers.
+```
+
+- **The server checks your approval too.** The assistant signs it with a key that is new at every start and that the model never sees. The server refuses to write or send without it.
+- **Changed since you looked?** If the draft or the people in the chat changed after the prompt appeared, nothing is sent.
+- **No double sends.** The same message within 24 hours is refused unless you ask to send it again, and the prompt then says so.
+- **Unclear result?** If Microsoft doesn't confirm a send, the assistant says so and doesn't repeat it. Check Sent Items or the chat.
+- **Only this.** Text is plain, up to 3,000 characters. There is no tool to delete or change existing mail.
+
+`logs/audit.jsonl` also records the recipients of these calls, but not their subject or text.
 
 ## Approvals
 
 Every tool that isn't read-only asks first, in the terminal or in Telegram:
 
-- **What you see is what runs.** The arguments are fixed before the prompt is shown. Line breaks and invisible characters in them appear as codes such as `\n` or `\u202e`, so text can't fake a line of the prompt.
+- **What you see is what runs.** The arguments are fixed before the prompt is shown. For email and Teams messages, the prompt shows who gets what instead of the raw arguments. Line breaks and invisible characters in them appear as codes such as `\n` or `\u202e`, so text can't fake a line of the prompt.
 - **One approval, one call.** It is valid for 5 minutes. In the terminal, anything typed before the prompt appeared is dropped.
 - **No repeated asking.** A call you deny or don't answer isn't asked again in the same request. After two of those, nothing more is asked until your next message.
 - **Too long to show means it doesn't run.** The whole call must fit in one Telegram message.

@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { audit } from "../audit/log.ts";
+import { addSecret, audit } from "../audit/log.ts";
+import type { ActionPreview } from "../channels/types.ts";
 import { PROJECT_ROOT } from "../config.ts";
-import { OutcomeUnknownError } from "../tools/registry.ts";
+import { OutcomeUnknownError, ToolError } from "../tools/registry.ts";
 import type { McpServerConfig } from "./config.ts";
 
 /** A tool as an MCP server reports it, plus our prefixed name. */
@@ -24,6 +26,17 @@ export interface McpCallResult {
   text: string;
   isError: boolean;
 }
+
+/** A call the server has prepared. `run` carries it out, so call it only after the user approved. */
+export interface PreparedAction {
+  preview: ActionPreview;
+  recipients: string[];
+  expiresAt: number;
+  run(): Promise<McpCallResult>;
+}
+
+/** The server's tool that says what a call would do. */
+const PREPARE_TOOL = "prepare_action";
 
 const STARTUP_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 120_000;
@@ -56,7 +69,8 @@ class McpServer {
   private stopping = false;
   private restarts = 0;
   private startedAt = 0;
-  private stderrTail: string[] = [];
+  stderrTail: string[] = [];
+  private approvalKey = "";
 
   private callTimeoutMs: number;
 
@@ -80,12 +94,15 @@ class McpServer {
   }
 
   private async connect(): Promise<void> {
+    const { approvalKeyEnv } = this.config;
+    this.approvalKey = randomBytes(32).toString("hex");
+    addSecret(this.approvalKey);
     const transport = new StdioClientTransport({
       command: resolveCommand(this.config.command),
       args: this.config.args,
       // Only a safe default set (PATH, SystemRoot, ...) plus what the config names:
       // our own secrets (API keys, bot token) never reach MCP servers.
-      env: { ...getDefaultEnvironment(), ...this.config.env },
+      env: { ...getDefaultEnvironment(), ...this.config.env, ...(approvalKeyEnv ? { [approvalKeyEnv]: this.approvalKey } : {}) },
       cwd: PROJECT_ROOT,
       stderr: "pipe",
     });
@@ -166,7 +183,29 @@ class McpServer {
     const text = parts
       .map((p) => (p.type === "text" ? (p.text ?? "") : `[${p.type}${p.mimeType ? ` ${p.mimeType}` : ""} omitted]`))
       .join("\n");
+    // The server says so when it couldn't find out whether the call took effect.
+    if (result.isError && result._meta?.outcome === "unknown") throw new OutcomeUnknownError(text);
     return { text, isError: result.isError === true };
+  }
+
+  /** Asks the server what a call would do. Nothing happens until `run`, which also proves the approval. */
+  async prepare(tool: string, args: Record<string, unknown>): Promise<PreparedAction> {
+    let result: McpCallResult;
+    try {
+      result = await this.call(PREPARE_TOOL, { tool, args });
+    } catch (err) {
+      // Not an unknown outcome: preparing changes nothing.
+      throw new Error(`This call could not be prepared, so it did not run. ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (result.isError) throw new ToolError(result.text);
+    const { action_id, expires_at, preview, recipients } = JSON.parse(result.text) as {
+      action_id: string;
+      expires_at: number;
+      preview: ActionPreview;
+      recipients: string[];
+    };
+    const signature = createHmac("sha256", Buffer.from(this.approvalKey, "hex")).update(action_id).digest("hex");
+    return { preview, recipients, expiresAt: expires_at, run: () => this.call(tool, { ...args, approval: { action_id, signature } }) };
   }
 
   async stop(): Promise<void> {
@@ -214,7 +253,8 @@ export class McpManager {
           started.push(s.config.name);
           audit("mcp_server", { server: s.config.name, action: "started", tools: s.tools.map((t) => t.name) });
         } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
+          // What the server itself said is more useful than "Connection closed".
+          const error = [err instanceof Error ? err.message : String(err), ...s.stderrTail.slice(-2)].join(" | ");
           failed.push({ server: s.config.name, error });
           audit("mcp_server", { server: s.config.name, action: "start_failed", error });
           await s.stop();
@@ -236,10 +276,18 @@ export class McpManager {
     return this.servers.flatMap((s) => s.tools);
   }
 
+  private server(name: string): McpServer {
+    const s = this.servers.find((x) => x.config.name === name);
+    if (!s) throw new Error(`MCP server "${name}" is not running.`);
+    return s;
+  }
+
   async call(server: string, tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
-    const s = this.servers.find((x) => x.config.name === server);
-    if (!s) throw new Error(`MCP server "${server}" is not running.`);
-    return s.call(tool, args);
+    return this.server(server).call(tool, args);
+  }
+
+  async prepare(server: string, tool: string, args: Record<string, unknown>): Promise<PreparedAction> {
+    return this.server(server).prepare(tool, args);
   }
 
   /** Clean shutdown: close every server, then kill anything that didn't exit. */

@@ -14,7 +14,7 @@
     "mcp:list": "node src/mcp/list-tools.ts",
     "browser:login": "node src/mcp/browser-login.ts",
     "speech:setup": "node src/speech/setup.ts",
-    "m365:login": "node --env-file=.env ../m365-mcp-server/dist/cli.js login --read-only",
+    "m365:login": "node --env-file=.env ../m365-mcp-server/dist/cli.js login",
     "m365:logout": "node --env-file=.env ../m365-mcp-server/dist/cli.js logout"
   },
   "dependencies": {

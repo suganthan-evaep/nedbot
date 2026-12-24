@@ -7,6 +7,11 @@ export interface McpServerConfig {
   command: string;
   args: string[];
   env: Record<string, string>;
+  /**
+   * Name of the environment variable in which this server expects its approval key. The app makes a new key
+   * for every start and signs with it what the user approved, so the server can refuse everything else.
+   */
+  approvalKeyEnv?: string;
   enabled: boolean;
 }
 
@@ -63,6 +68,9 @@ export function loadMcpConfig(file = MCP_CONFIG_FILE): McpServerConfig[] {
     if (e.env !== undefined && (typeof e.env !== "object" || e.env === null || Array.isArray(e.env))) {
       problems.push(`${where}: "env" must be an object of strings.`);
     }
+    if (e.approvalKeyEnv !== undefined && !(typeof e.approvalKeyEnv === "string" && /^[A-Z0-9_]+$/.test(e.approvalKeyEnv))) {
+      problems.push(`${where}: "approvalKeyEnv" must be the name of an environment variable.`);
+    }
     const enabled = e.enabled ?? true;
     if (typeof enabled !== "boolean") problems.push(`${where}: "enabled" must be true or false.`);
     if (!enabled) continue;
@@ -74,6 +82,7 @@ export function loadMcpConfig(file = MCP_CONFIG_FILE): McpServerConfig[] {
       env: Object.fromEntries(
         Object.entries((e.env as Record<string, unknown> | undefined) ?? {}).map(([k, v]) => [k, expand(String(v), problems, where)]),
       ),
+      approvalKeyEnv: e.approvalKeyEnv as string | undefined,
       enabled: true,
     });
   }

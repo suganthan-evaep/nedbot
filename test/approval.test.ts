@@ -9,7 +9,7 @@ import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Chann
 import { PROJECT_ROOT } from "../src/config.ts";
 import type { LLMResponse, Message, ToolCall } from "../src/llm/types.ts";
 import { McpManager } from "../src/mcp/client.ts";
-import { MAIL_WEB_HOSTS, MCP_TOOL_POLICY, type McpRule } from "../src/mcp/tool-policy.ts";
+import { MAIL_WEB_HOSTS, MCP_TOOL_POLICY } from "../src/mcp/tool-policy.ts";
 import { buildMcpTools } from "../src/mcp/tools.ts";
 import { OutcomeUnknownError, ToolRegistry } from "../src/tools/registry.ts";
 
@@ -23,8 +23,6 @@ beforeEach(() => void (log = ""));
 
 const events = (name: string) => log.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === name);
 
-// Stand-ins for the tools of later phases: they need approval, like any tool that writes.
-const POLICY: Record<string, McpRule> = { ...MCP_TOOL_POLICY, m365__teams_send_chat_message: "interact", m365__mail_create_draft: "interact" };
 const TOOLS: Array<[server: string, name: string, args: Record<string, string>]> = [
   ["m365", "teams_send_chat_message", { chat_id: "string", text: "string" }],
   ["m365", "mail_create_draft", { to: "array", subject: "string", body: "string" }],
@@ -55,7 +53,7 @@ function setup(answer: Answer, serve: (tool: string, args: any) => string | Prom
     },
   } as unknown as McpManager;
   const registry = new ToolRegistry();
-  for (const t of buildMcpTools(manager, POLICY).tools) registry.register(t);
+  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY).tools) registry.register(t);
 
   const script: Array<LLMResponse | Error> = [];
   const llm = {
