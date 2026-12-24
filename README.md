@@ -64,9 +64,45 @@ Try:
 
 - `What files are in my folder?` runs `list_files` without asking.
 - `Read notes.txt and summarize it` runs `read_file` without asking.
+- `What notice period does my lease have?` runs `search_documents` without asking.
 - `What's my free disk space?` proposes `run_powershell`. You'll see the exact command and answer `y` or `n`.
 
 Type `exit` or press Ctrl+C to quit.
+
+## Document search
+
+Ask a question, and the assistant searches all the documents in your granted folders and says which file and page its answer comes from.
+
+| Files | Place shown with an answer |
+|---|---|
+| PDF | Page |
+| Word (`.docx`) | Heading |
+| Excel (`.xlsx`, `.xlsm`) | Sheet and row |
+| Text (`.txt`, `.md`, `.csv`, `.tsv`, `.log`, `.json`) | File |
+
+There is nothing to set up. The first start indexes your folders in the background, which takes a few minutes for thousands of files. After that, each search first picks up new, changed and deleted files. If indexing isn't finished, the answer says so.
+
+Try:
+
+- `What notice period does my lease have?`
+- `Which suppliers are in the budget spreadsheet?`
+- `Read page 4 of report.pdf`
+
+What to know:
+
+- **It matches words, not meaning.** English word forms are matched ("renew" finds "renewals"), and Claude tries synonyms. If it misses something, use words from the document.
+- **It finds rows, but doesn't calculate.** Totals over a large sheet can be wrong unless the sheet has them.
+- **Not readable yet:** scanned pages, password-protected files, and old `.doc` and `.xls` files. The assistant tells you which files it left out.
+- **Online-only OneDrive files are not searched,** because reading them would download them. Choose **Always keep on this device** in File Explorer to include them.
+- **Skipped:** links, `node_modules`, and files and folders whose name starts with a dot.
+
+Privacy and safety:
+
+- **The index stays on your laptop,** in `data/document-index.db` (git-ignored). It contains the text of your documents. You can delete the `data` folder while the assistant is stopped, and it is rebuilt at the next start. A folder you remove from `ALLOWED_FOLDERS` leaves the index at the next start.
+- **Claude sees only what it needs:** the passages a search finds and the parts of files it reads.
+- **Document text stays out of the log,** like mail. `logs/audit.jsonl` records which file `read_file` opened, but not what was in it or what was searched for.
+- **Documents are untrusted.** Their text reaches Claude inside `<untrusted_content>` tags, because other people may have written it.
+- **PDF, Word and Excel files are opened in a separate process** that has none of your keys, can't write files or start programs, and is stopped after 60 seconds on one file. On Node.js 25 and newer it has no network access either.
 
 ## Browser access (Playwright MCP)
 
@@ -273,6 +309,10 @@ If you aren't signed in or your sign-in has expired, run `npm run m365:login`. T
 | `src/channels/cli.ts`, `telegram.ts` | Terminal and Telegram (grammY) channels. |
 | `src/tools/registry.ts` | Tool registry. Every tool has a risk label: `read`, `write`, `send` or `delete`. |
 | `src/tools/files.ts` | `list_files` and `read_file` (read), with path confinement. |
+| `src/tools/search-documents.ts` | `search_documents` (read). |
+| `src/documents/document-index.ts` | The full-text index (SQLite FTS5, built into Node.js): keeps it up to date and searches it. |
+| `src/documents/extractor.ts` | Reads files into text. Runs `worker.ts`, the locked-down process that parses PDF, Word and Excel. |
+| `src/documents/parse.ts`, `text.ts`, `passages.ts` | The parsers, text decoding, and cutting text into passages. |
 | `src/tools/powershell.ts` | `run_powershell` (write). 60 s timeout, output trimmed before it reaches the model. |
 | `src/policy/policy.ts` | The single gate between the model and the tools. |
 | `src/mcp/client.ts` | Starts MCP servers (stdio), lists their tools, restarts and shuts them down. |
@@ -301,6 +341,7 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `mcp_server` (with an `action` field): server started, restarted, gave up, or had unlabeled tools blocked
 - `speech` (with an `action` field): speech service started, stopped or failed to start
 - `voice_note`: length, time taken and number of characters, or the error
+- `document_index`: how many files were indexed, unreadable or removed, and the time taken
 
 Browser calls also record `pageUrl` (and `targetUrl` for navigation) on `tool_proposed` and `policy_decision`.
 

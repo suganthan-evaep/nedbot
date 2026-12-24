@@ -1,6 +1,6 @@
 import { addSecret } from "../audit/log.ts";
 import type { JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
-import { ToolError, trimOutput, type RiskLabel, type Tool, type ToolArgs } from "../tools/registry.ts";
+import { ToolError, trimOutput, wrapUntrusted, type RiskLabel, type Tool, type ToolArgs } from "../tools/registry.ts";
 import type { McpManager, McpToolInfo } from "./client.ts";
 import { OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
 
@@ -22,12 +22,6 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 function isSecretField(...descriptions: unknown[]): boolean {
   return descriptions.some((d) => SECRET_FIELD.test(str(d)));
-}
-
-/** Escape anything that could close our wrapper early. */
-function wrapUntrusted(source: string, text: string): string {
-  const safe = text.replace(/<\/?untrusted_content/gi, (m) => m.replace("<", "&lt;"));
-  return `<untrusted_content source="${source}">\n${safe}\n</untrusted_content>`;
 }
 
 function trimForModel(text: string): string {

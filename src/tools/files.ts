@@ -1,14 +1,18 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { ToolError, trimOutput, type Tool } from "./registry.ts";
+import type { Extractor } from "../documents/extractor.ts";
+import { cutPoint } from "../documents/passages.ts";
+import { DocumentError, type ExtractedDocument, type Section } from "../documents/types.ts";
+import { ToolError, wrapUntrusted, type Tool } from "./registry.ts";
 
-const MAX_READ_BYTES = 1_000_000;
+const MAX_READ_CHARS = 12_000;
+const MAX_SECTIONS_LISTED = 40;
 const MAX_LIST_ENTRIES = 200;
 
 const caseFold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 
 /** True if `target` is `root` itself or somewhere beneath it. Both must be real absolute paths. */
-function isInside(root: string, target: string): boolean {
+export function isInside(root: string, target: string): boolean {
   const rel = path.relative(caseFold(root), caseFold(target));
   if (rel === "") return true;
   return rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel);
@@ -81,33 +85,71 @@ export function listFilesTool(allowedFolders: string[]): Tool {
   };
 }
 
-export function readFileTool(allowedFolders: string[]): Tool {
+export function readFileTool(allowedFolders: string[], extractor: Extractor): Tool {
+  // Reading on through a long file shouldn't parse it again for every part.
+  let last: { key: string; document: ExtractedDocument } | undefined;
+
+  async function read(file: string): Promise<ExtractedDocument> {
+    const stat = await fs.stat(file);
+    const key = `${file}|${stat.size}|${stat.mtimeMs}`;
+    if (last?.key !== key) last = { key, document: await extractor.extract(file) };
+    return last.document;
+  }
+
   return {
     name: "read_file",
     description:
-      `Read a text file. Only files inside these granted folders are accessible: ${folderList(allowedFolders)}. ` +
-      "Relative paths are resolved against the first granted folder.",
+      `Read a PDF, Word (.docx), Excel (.xlsx) or text file. Only files inside these granted folders are accessible: ${folderList(allowedFolders)}. ` +
+      "Relative paths are resolved against the first granted folder. " +
+      `Returns up to ${MAX_READ_CHARS} characters and says how to read on. Start anywhere with section or offset.`,
     risk: "read",
     localData: true,
+    private: true,
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path of the text file to read." },
+        path: { type: "string", description: "Path of the file to read." },
+        section: { type: "string", description: "Where to start: a page number (PDF), sheet name (Excel) or heading (Word)." },
+        offset: { type: "integer", description: "Where to start, as a character position from search_documents or an earlier read_file." },
       },
       required: ["path"],
     },
+    // The contents stay out of the log, but which file was read is worth recording.
+    auditContext: (args) => ({ path: args.path }),
     async run(args) {
       const file = await resolveGranted(allowedFolders, String(args.path));
-      const stat = await fs.stat(file);
-      if (!stat.isFile()) throw new ToolError(`Not a file: "${args.path}".`);
-      if (stat.size > MAX_READ_BYTES) {
-        throw new ToolError(`File is too large (${stat.size} bytes, limit ${MAX_READ_BYTES}).`);
+      if (!(await fs.stat(file)).isFile()) throw new ToolError(`Not a file: "${args.path}".`);
+
+      let document: ExtractedDocument;
+      try {
+        document = await read(file);
+      } catch (err) {
+        if (err instanceof DocumentError) throw new ToolError(`Can't read "${args.path}". ${err.message}`);
+        throw err;
       }
-      const buffer = await fs.readFile(file);
-      if (buffer.subarray(0, 8192).includes(0)) {
-        throw new ToolError("This looks like a binary file, not text.");
+
+      const { kind, text, notes } = document;
+      const start = typeof args.section === "string" ? findSection(document, args.section).start : Number(args.offset ?? 0);
+      if (start < 0 || (start > 0 && start >= text.length)) {
+        throw new ToolError(`There is nothing at offset ${start}: the file has ${text.length} characters.`);
       }
-      return trimOutput(buffer.toString("utf8"), 8000);
+      const end = cutPoint(text, start, start + MAX_READ_CHARS, text.length);
+      const status = [
+        `${kind} file, characters ${start} to ${end} of ${text.length}.`,
+        ...(end < text.length ? [`To read on, call read_file with offset ${end}.`] : []),
+        ...notes,
+      ];
+      return `${status.join(" ")}\n${wrapUntrusted("read_file", text.slice(start, end))}`;
     },
   };
+}
+
+function findSection({ sections }: ExtractedDocument, wanted: string): Section {
+  const clean = (s: string) => s.trim().toLowerCase();
+  const section = sections.find((s) => s.name && clean(s.name) === clean(wanted));
+  if (section) return section;
+  const names = sections.map((s) => s.name).filter(Boolean);
+  if (names.length === 0) throw new ToolError("This file has no pages, sheets or headings to start from. Use offset instead.");
+  const shown = names.slice(0, MAX_SECTIONS_LISTED).join(", ") + (names.length > MAX_SECTIONS_LISTED ? ", ..." : "");
+  throw new ToolError(`There is no section "${wanted}" with text. This file has: ${shown}.`);
 }

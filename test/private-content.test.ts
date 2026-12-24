@@ -9,6 +9,7 @@ import type { LLMResponse, ToolCall } from "../src/llm/types.ts";
 import type { McpManager } from "../src/mcp/client.ts";
 import { MCP_TOOL_POLICY } from "../src/mcp/tool-policy.ts";
 import { buildMcpTools } from "../src/mcp/tools.ts";
+import { Extractor } from "../src/documents/extractor.ts";
 import { listFilesTool, readFileTool } from "../src/tools/files.ts";
 import { runPowershellTool } from "../src/tools/powershell.ts";
 import { ToolRegistry } from "../src/tools/registry.ts";
@@ -49,7 +50,7 @@ function setup(decision: ApprovalDecision, mail: { text: string; isError: boolea
   for (const t of buildMcpTools(manager, MCP_TOOL_POLICY).tools) registry.register(t);
 
   registry.register(listFilesTool([folder]));
-  registry.register(readFileTool([folder]));
+  registry.register(readFileTool([folder], new Extractor()));
   registry.register(runPowershellTool(folder, "powershell.exe"));
 
   const replies: LLMResponse[] = [];
@@ -134,16 +135,24 @@ test("a failed mail call (not signed in) doesn't turn on approvals", async () =>
   assert.doesNotMatch(log, /falcon/);
 });
 
-for (const [name, args] of [["read_file", { path: "notes.txt" }], ["list_files", {}]] as const) {
-  test(`navigation needs approval after ${name}, which is still logged`, async () => {
-    const s = setup("deny");
-    await s.ask([[s.call(name, args)], [s.call("playwright__browser_navigate", { url: LEAK_URL })]], "a file answer");
-    assert.deepEqual(s.opened, []);
-    assert.equal(s.approvals.length, 1);
-    assert.match(log, /a file answer/);
-    assert.match(log, name === "read_file" ? /local notes/ : /notes\.txt/);
-  });
-}
+test("navigation needs approval after list_files, which is still logged", async () => {
+  const s = setup("deny");
+  await s.ask([[s.call("list_files")], [s.call("playwright__browser_navigate", { url: LEAK_URL })]], "a file answer");
+  assert.deepEqual(s.opened, []);
+  assert.equal(s.approvals.length, 1);
+  assert.match(log, /a file answer/);
+  assert.match(log, /notes\.txt/);
+});
+
+test("navigation needs approval after read_file, and only the file's path is logged", async () => {
+  const s = setup("deny");
+  await s.ask([[s.call("read_file", { path: "notes.txt" })], [s.call("playwright__browser_navigate", { url: LEAK_URL })]], "a file answer");
+  assert.deepEqual(s.opened, []);
+  assert.equal(s.approvals.length, 1);
+  assert.doesNotMatch(log, /local notes/);
+  assert.equal(log.match(/a file answer/g)!.length, 1); // written before the file was read
+  assert.match(log, /"path":"notes\.txt"/);
+});
 
 test("PowerShell output also counts as local data", () => {
   assert.equal(runPowershellTool(folder, "powershell.exe").localData, true);

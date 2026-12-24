@@ -21,7 +21,10 @@
     "@anthropic-ai/sdk": "^1.17.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/mcp": "0.0.86",
-    "grammy": "^1.48.0"
+    "grammy": "^1.48.0",
+    "mammoth": "^1.13.1",
+    "read-excel-file": "^9.3.32",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

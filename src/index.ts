@@ -8,11 +8,14 @@ import { McpManager } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { MCP_TOOL_POLICY } from "./mcp/tool-policy.ts";
 import { buildMcpTools } from "./mcp/tools.ts";
+import { DocumentIndex } from "./documents/document-index.ts";
+import { Extractor } from "./documents/extractor.ts";
 import { AnthropicProvider } from "./llm/anthropic.ts";
 import { speechIsInstalled, SpeechService } from "./speech/service.ts";
 import { listFilesTool, readFileTool } from "./tools/files.ts";
 import { runPowershellTool } from "./tools/powershell.ts";
 import { ToolRegistry } from "./tools/registry.ts";
+import { searchDocumentsTool } from "./tools/search-documents.ts";
 
 function createChannel(config: Config, speech?: SpeechService): Channel {
   switch (config.channel) {
@@ -23,10 +26,11 @@ function createChannel(config: Config, speech?: SpeechService): Channel {
   }
 }
 
-function createRegistry(config: Config): ToolRegistry {
+function createRegistry(config: Config, index: DocumentIndex | undefined, reader: Extractor): ToolRegistry {
   const registry = new ToolRegistry();
   registry.register(listFilesTool(config.allowedFolders));
-  registry.register(readFileTool(config.allowedFolders));
+  registry.register(readFileTool(config.allowedFolders, reader));
+  if (index) registry.register(searchDocumentsTool(config.allowedFolders, index));
   registry.register(runPowershellTool(config.allowedFolders[0], config.powershellExe));
   // Microsoft 365 tools come from the m365 MCP server (see mcp.config.json).
   return registry;
@@ -37,7 +41,16 @@ async function main(): Promise<void> {
   setSecrets(config.secrets);
 
   const llm = new AnthropicProvider(config.anthropic);
-  const registry = createRegistry(config);
+  // Reading has its own process, so it never waits for the index to work through a folder.
+  const reader = new Extractor();
+  let index: DocumentIndex | undefined;
+  try {
+    index = new DocumentIndex(config.allowedFolders, new Extractor());
+    void index.sync(); // in the background; a search that comes earlier waits for it
+  } catch (err) {
+    console.warn(`Warning: document search is off, its index could not be opened: ${(err as Error).message}`);
+  }
+  const registry = createRegistry(config, index, reader);
 
   // MCP servers: their tools go through the same registry, policy and audit log.
   const mcp = new McpManager(loadMcpConfig());
@@ -61,7 +74,8 @@ async function main(): Promise<void> {
   const shutdown = async (code: number) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    await Promise.all([mcp.shutdown(), speech?.stop()]);
+    reader.stop();
+    await Promise.all([mcp.shutdown(), speech?.stop(), index?.close()]);
     process.exit(code);
   };
   process.on("SIGINT", () => void shutdown(0));
