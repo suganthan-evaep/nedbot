@@ -44,6 +44,7 @@ export type AuditEvent =
   | "mcp_server"
   | "speech"
   | "voice_note"
+  | "picture"
   | "document_index";
 
 /** Append one event to logs/audit.jsonl. Synchronous so nothing is lost on crash. */

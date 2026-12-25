@@ -6,6 +6,7 @@ import { after, beforeEach, mock, test } from "node:test";
 import { Agent } from "../src/agent/loop.ts";
 import type { ApprovalDecision, ApprovalRequest, Channel } from "../src/channels/types.ts";
 import type { LLMResponse, ToolCall } from "../src/llm/types.ts";
+import { ImageReader } from "../src/images/reader.ts";
 import type { McpManager } from "../src/mcp/client.ts";
 import { MCP_TOOL_POLICY } from "../src/mcp/tool-policy.ts";
 import { buildMcpTools } from "../src/mcp/tools.ts";
@@ -47,7 +48,7 @@ function setup(decision: ApprovalDecision, mail: { text: string; isError: boolea
   } as unknown as McpManager;
 
   const registry = new ToolRegistry();
-  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY).tools) registry.register(t);
+  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader()).tools) registry.register(t);
 
   registry.register(listFilesTool([folder]));
   registry.register(readFileTool([folder], new Extractor()));

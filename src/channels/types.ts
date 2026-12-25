@@ -1,9 +1,12 @@
+import type { ImagePart } from "../llm/types.ts";
 import type { RiskLabel } from "../tools/registry.ts";
 
 export interface IncomingMessage {
   /** Identifies the conversation (CLI: "cli", Telegram: the chat ID). */
   conversationId: string;
   text: string;
+  /** Pictures the user sent with the text. */
+  images?: ImagePart[];
 }
 
 /** What a call will really do, looked up by the tool itself. */

@@ -22,8 +22,10 @@ export interface McpToolInfo {
 }
 
 export interface McpCallResult {
-  /** Text parts joined; non-text parts replaced with a short note. */
+  /** Text parts joined; parts that are neither text nor a picture are replaced with a short note. */
   text: string;
+  /** Picture files, as the server sent them. */
+  images?: Uint8Array[];
   isError: boolean;
 }
 
@@ -179,13 +181,15 @@ class McpServer {
       // Giving up doesn't stop the server: it can still finish the call.
       throw new OutcomeUnknownError(`MCP server "${this.config.name}" gave no answer (${err instanceof Error ? err.message : String(err)}).`);
     }
-    const parts = (result.content ?? []) as Array<{ type: string; text?: string; mimeType?: string }>;
+    const parts = (result.content ?? []) as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
+    const images = parts.filter((p) => p.type === "image").map((p) => Buffer.from(p.data ?? "", "base64"));
     const text = parts
+      .filter((p) => p.type !== "image")
       .map((p) => (p.type === "text" ? (p.text ?? "") : `[${p.type}${p.mimeType ? ` ${p.mimeType}` : ""} omitted]`))
       .join("\n");
     // The server says so when it couldn't find out whether the call took effect.
     if (result.isError && result._meta?.outcome === "unknown") throw new OutcomeUnknownError(text);
-    return { text, isError: result.isError === true };
+    return { text, ...(images.length > 0 ? { images } : {}), isError: result.isError === true };
   }
 
   /** Asks the server what a call would do. Nothing happens until `run`, which also proves the approval. */

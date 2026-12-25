@@ -6,7 +6,7 @@ const MAX_UNREADABLE_LISTED = 5;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-export function searchDocumentsTool(allowedFolders: string[], index: DocumentIndex): Tool {
+export function searchDocumentsTool(allowedFolders: string[], index: DocumentIndex): Tool<string> {
   return {
     name: "search_documents",
     description:

@@ -46,7 +46,7 @@ export async function resolveGranted(allowedFolders: string[], input: string): P
   return real;
 }
 
-const folderList = (folders: string[]) => folders.map((f) => `"${f}"`).join(", ");
+export const folderList = (folders: string[]) => folders.map((f) => `"${f}"`).join(", ");
 
 export function listFilesTool(allowedFolders: string[]): Tool {
   return {
@@ -85,7 +85,7 @@ export function listFilesTool(allowedFolders: string[]): Tool {
   };
 }
 
-export function readFileTool(allowedFolders: string[], extractor: Extractor): Tool {
+export function readFileTool(allowedFolders: string[], extractor: Extractor): Tool<string> {
   // Reading on through a long file shouldn't parse it again for every part.
   let last: { key: string; document: ExtractedDocument } | undefined;
 

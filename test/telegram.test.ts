@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { mock, test } from "node:test";
 import { TelegramChannel } from "../src/channels/telegram.ts";
+import { ImageReader } from "../src/images/reader.ts";
 import { loadConfig } from "../src/config.ts";
 
 const USER = 42;
 const request = (ttlMs = 60_000) => ({ id: "abc", toolName: "t", risk: "interact" as const, args: {}, expiresAt: Date.now() + ttlMs });
 
 test("replies and approval prompts never load link previews", async () => {
-  const channel = new TelegramChannel("1:test", 1);
+  const channel = new TelegramChannel("1:test", 1, new ImageReader());
   const sent: Array<{ method: string; payload: any }> = [];
   // Intercept API calls: nothing reaches Telegram.
   (channel as any).bot.api.config.use(async (_prev: unknown, method: string, payload: unknown) => {
@@ -31,7 +32,7 @@ async function waiting(ttlMs?: number) {
   mock.method(fs, "mkdirSync", () => undefined);
   mock.method(fs, "appendFileSync", () => undefined);
   mock.method(console, "log", () => {});
-  const channel = new TelegramChannel("1:test", USER);
+  const channel = new TelegramChannel("1:test", USER, new ImageReader());
   const bot = (channel as any).bot;
   const edits: string[] = [];
   bot.api.config.use(async (_prev: unknown, method: string, payload: any) => {

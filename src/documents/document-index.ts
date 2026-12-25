@@ -10,7 +10,7 @@ import { DocumentError, OLD_OFFICE_EXTENSIONS, PARSED_EXTENSIONS, TEXT_EXTENSION
 
 const INDEX_FILE = path.join(PROJECT_ROOT, "data", "document-index.db");
 /** Raise this when the tables or the extracted text change: old indexes are then rebuilt. */
-const VERSION = 1;
+const VERSION = 2;
 
 const MAX_RESULTS = 8;
 /** So one long document can't push all others out of the results. */

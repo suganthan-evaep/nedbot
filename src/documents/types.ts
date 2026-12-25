@@ -30,3 +30,6 @@ export const OLD_OFFICE_EXTENSIONS: ReadonlySet<string> = new Set([".doc", ".xls
 
 /** Plain-text files worth searching. `read_file` opens any text file. */
 export const TEXT_EXTENSIONS: ReadonlySet<string> = new Set([".txt", ".md", ".csv", ".tsv", ".log", ".json"]);
+
+/** Pictures, which `read_image` opens. */
+export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif"]);

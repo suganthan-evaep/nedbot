@@ -29,6 +29,14 @@ async function parsePdf(bytes: Buffer): Promise<ExtractedDocument> {
     if ((err as Error).name === "PasswordException") throw new DocumentError(PASSWORD_PROTECTED);
     throw new DocumentError("It is damaged or not a real PDF.");
   }
+  try {
+    return await readPages(pdf);
+  } finally {
+    await pdf.loadingTask.destroy(); // frees its memory before the next file
+  }
+}
+
+async function readPages(pdf: Awaited<ReturnType<typeof getDocumentProxy>>): Promise<ExtractedDocument> {
   const { text: pages } = await extractText(pdf, { mergePages: false });
 
   // Values typed into a form are not part of the page text.
@@ -48,9 +56,9 @@ async function parsePdf(bytes: Buffer): Promise<ExtractedDocument> {
     else doc.add({ label: `page ${page}`, name: String(page) }, `[page ${page}]\n${text}`);
   });
   if (empty.length === pages.length) {
-    throw new DocumentError("It has no text, so it is probably a scan. Scanned pages can't be read yet.");
+    throw new DocumentError(`It has no text, so it is probably a scan. read_image can show its pages (1 to ${pages.length}).`);
   }
-  if (empty.length > 0) doc.note(`No text on ${empty.length} of ${pages.length} pages (blank or scanned): ${shorten(empty)}.`);
+  if (empty.length > 0) doc.note(`No text on ${empty.length} of ${pages.length} pages (blank or scanned): ${shorten(empty)}. read_image can show them.`);
   return doc.build("PDF");
 }
 

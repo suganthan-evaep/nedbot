@@ -1,5 +1,5 @@
 import type { ActionPreview } from "../channels/types.ts";
-import type { ToolSpec, JsonSchemaObject } from "../llm/types.ts";
+import type { ImagePart, ToolSpec, JsonSchemaObject } from "../llm/types.ts";
 
 /**
  * read            runs without asking
@@ -9,6 +9,13 @@ import type { ToolSpec, JsonSchemaObject } from "../llm/types.ts";
 export type RiskLabel = "read" | "write" | "send" | "delete" | "interact" | "blocked";
 
 export type ToolArgs = Readonly<Record<string, unknown>>;
+
+export interface TextWithImages {
+  text: string;
+  images: ImagePart[];
+}
+
+export type ToolOutput = string | TextWithImages;
 
 /** A call that is ready to run, and what it will do. */
 export interface PreparedCall {
@@ -21,12 +28,12 @@ export interface PreparedCall {
   run(): Promise<string>;
 }
 
-export interface Tool {
+export interface Tool<Output extends ToolOutput = ToolOutput> {
   name: string;
   description: string;
   risk: RiskLabel;
   parameters: JsonSchemaObject;
-  run(args: ToolArgs): Promise<string>;
+  run(args: ToolArgs): Promise<Output>;
   /** Risk for this particular call, when it depends on the arguments. Defaults to `risk`. */
   riskFor?(args: ToolArgs): RiskLabel;
   /** Why this call may never run, whatever the user says. Undefined: it may. The reason goes to the model. */
