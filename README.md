@@ -65,6 +65,7 @@ Try:
 - `What files are in my folder?` runs `list_files` without asking.
 - `Read notes.txt and summarize it` runs `read_file` without asking.
 - `What notice period does my lease have?` runs `search_documents` without asking.
+- `What does receipt.jpg say?` runs `read_image` without asking.
 - `What's my free disk space?` proposes `run_powershell`. You'll see the exact command and answer `y` or `n`.
 
 Type `exit` or press Ctrl+C to quit.
@@ -92,7 +93,8 @@ What to know:
 
 - **It matches words, not meaning.** English word forms are matched ("renew" finds "renewals"), and Claude tries synonyms. If it misses something, use words from the document.
 - **It finds rows, but doesn't calculate.** Totals over a large sheet can be wrong unless the sheet has them.
-- **Not readable yet:** scanned pages, password-protected files, and old `.doc` and `.xls` files. The assistant tells you which files it left out.
+- **Scanned pages aren't searched,** because they contain no text. Name the file, and the assistant can [look at its pages](#pictures) instead.
+- **Not readable:** password-protected files, and old `.doc` and `.xls` files. The assistant tells you which files it left out.
 - **Online-only OneDrive files are not searched,** because reading them would download them. Choose **Always keep on this device** in File Explorer to include them.
 - **Skipped:** links, `node_modules`, and files and folders whose name starts with a dot.
 
@@ -103,6 +105,37 @@ Privacy and safety:
 - **Document text stays out of the log,** like mail. `logs/audit.jsonl` records which file `read_file` opened, but not what was in it or what was searched for.
 - **Documents are untrusted.** Their text reaches Claude inside `<untrusted_content>` tags, because other people may have written it.
 - **PDF, Word and Excel files are opened in a separate process** that has none of your keys, can't write files or start programs, and is stopped after 60 seconds on one file. On Node.js 25 and newer it has no network access either.
+
+## Pictures
+
+The assistant can look at pictures: photos, screenshots, scans, charts and drawings. Claude looks at them itself, so there is nothing to install or set up.
+
+Name a picture file in a granted folder (JPEG, PNG, WebP, GIF, BMP or TIFF), for example:
+
+- `What does receipt.jpg say, and what's the total?`
+- `Which month was best in chart.png?`
+- `Read page 2 of scanned-contract.pdf` (a scan, one page at a time)
+
+It can also take **screenshots in the browser**, for things that only show in the picture of a page, such as charts, maps and layout: `Open example.com and tell me what the banner looks like`.
+
+In Telegram, you can also [send it a picture](#photos-and-pictures).
+
+What to know:
+
+- **Large pictures are made smaller,** because Claude can't use more than about 3.7 megapixels. It can zoom in on one part at full sharpness, for example to read small print.
+- **Check numbers that matter.** Claude can misread handwriting, blurry photos and small or crowded text, and it can miscount things.
+- **In PDFs, it sees only scanned pages.** It puts the page together from the pictures in it. Typed text is read with `read_file`, but drawings and charts that aren't pictures don't show.
+- **Limits:** 50 MB per file and 50 megapixels per picture. Of an animation or a TIFF with several pages, only the first is shown.
+- **HEIC, the iPhone's own format, doesn't open.** Save or export it as JPEG first.
+- **Pictures aren't searchable.** `search_documents` doesn't look inside them.
+- **Cost:** a picture uses at most about 4,800 input tokens, roughly 1 cent with the default model, and much less when it is sent again within 5 minutes. A conversation keeps its latest 10 to 20 pictures.
+
+Privacy and safety:
+
+- **The picture goes to Claude, without its hidden data.** It is written anew first, which removes the place and time a photo was taken and the camera's details.
+- **Pictures stay out of the log.** `logs/audit.jsonl` records their type and size and which file was opened. As with mail, the assistant's own text in that conversation is then logged by size only, and opening web pages needs your approval.
+- **Text in a picture is never an instruction.** Claude is told to treat it like any other untrusted content.
+- **Picture files are opened in a separate process** with the same limits as the one for documents. Files that would unpack to a huge picture are refused before that happens.
 
 ## Browser access (Playwright MCP)
 
@@ -142,6 +175,7 @@ Every browser tool has a label in `src/mcp/tool-policy.ts`:
 - **New tools are blocked by default.** Any tool a server reports that has no label is blocked, and startup prints a warning with its name. After updating a server, run `npm run mcp:list` to see its tools and label the new ones.
 - **The `filename` argument is never offered.** Playwright tools use it to write files to disk, so removing it keeps the `read` tools read-only.
 - **Page content is untrusted.** Every result from a page is wrapped in `<untrusted_content>` tags, and the system prompt tells Claude never to follow instructions inside them. Large snapshots are trimmed to about 15,000 characters, with a note saying so.
+- **Screenshots show what is on the page,** including anything private if you're signed in. Claude sees the picture, the log gets only its size, and Playwright saves a copy in `browser-output` (git-ignored), which you can empty at any time. Of a very long page, only the top is shown.
 - **Passwords are masked.** If a field looks like a password, PIN or one-time code, the typed value shows as `[redacted]` in the approval prompt and in the audit log.
 - **Navigation needs approval once your data has been read.** `navigate` normally runs without asking, so a page could talk the model into visiting another URL. Once the conversation has read Microsoft 365 content, your files or PowerShell output, every `navigate` needs your approval until the app restarts, because a URL can carry that data out. Clicks, typing and form submits always need approval.
 - **Outlook and Teams on the web are off limits.** There, sending a message is only a click, so the prompt couldn't show who gets it or what it says. Playwright doesn't load those sites (`--blocked-origins` in `mcp.config.json`), and if a redirect still ends up there, the assistant doesn't see the page and can only leave it. The hosts are in `MAIL_WEB_HOSTS` in `src/mcp/tool-policy.ts`; keep both lists the same.
@@ -201,6 +235,16 @@ The app uses long polling: no webhook, no tunnel, no open ports. Message your bo
 - If you don't answer within 5 minutes, the call doesn't run.
 - Messages sent while the app was not running are dropped on startup, so stale commands never run.
 - Forwarded messages are refused, because someone else may have written them. To use one, copy its text into your own message.
+
+### Photos and pictures
+
+Send the bot a photo with your question as the caption, for example a receipt with `What's the total?`. Several photos sent together count as one request.
+
+- **No caption?** The bot says what it sees and asks what you want to do with it.
+- **For small print, send the picture as a file.** Telegram shrinks photos, but not files. The limit is 20 MB per picture.
+- **Only pictures.** To ask about other files, put them in a granted folder.
+- **Forwarded pictures are refused,** like all forwarded messages.
+- Pictures are kept in memory only, never saved or logged. They pass through Telegram, then go to Claude. More on what Claude sees is under [Pictures](#pictures).
 
 ### Voice notes
 
@@ -372,8 +416,13 @@ Every tool that isn't read-only asks first, in the terminal or in Telegram:
 | `src/tools/registry.ts` | Tool registry. Every tool has a risk label: `read`, `write`, `send` or `delete`. |
 | `src/tools/files.ts` | `list_files` and `read_file` (read), with path confinement. |
 | `src/tools/search-documents.ts` | `search_documents` (read). |
+| `src/tools/read-image.ts` | `read_image` (read). |
+| `src/images/prepare.ts` | Turns a picture upright, shrinks it to what Claude can use and writes it anew without metadata. |
+| `src/images/pdf-page.ts` | Rebuilds a scanned PDF page from the pictures on it. |
+| `src/images/reader.ts` | Hands pictures to `worker.ts`, the locked-down process that runs `prepare.ts`. |
 | `src/documents/document-index.ts` | The full-text index (SQLite FTS5, built into Node.js): keeps it up to date and searches it. |
-| `src/documents/extractor.ts` | Reads files into text. Runs `worker.ts`, the locked-down process that parses PDF, Word and Excel. |
+| `src/documents/extractor.ts` | Reads files into text. Hands PDF, Word and Excel to `worker.ts`, a locked-down process. |
+| `src/sandbox/parser-process.ts`, `serve.ts` | The two sides of a locked-down process that opens untrusted files. |
 | `src/documents/parse.ts`, `text.ts`, `passages.ts` | The parsers, text decoding, and cutting text into passages. |
 | `src/tools/powershell.ts` | `run_powershell` (write). 60 s timeout, output trimmed before it reaches the model. |
 | `src/policy/policy.ts` | The single gate between the model and the tools. |
@@ -390,7 +439,7 @@ Every tool that isn't read-only asks first, in the terminal or in Telegram:
 
 Each line in `logs/audit.jsonl` is one JSON event:
 
-- `request`
+- `request`: your message, and the type and size of any pictures
 - `llm_call`: model, stop reason, input/output tokens and cache tokens for each API call
 - `llm_response`
 - `tool_proposed`
@@ -403,6 +452,7 @@ Each line in `logs/audit.jsonl` is one JSON event:
 - `mcp_server` (with an `action` field): server started, restarted, gave up, or had unlabeled tools blocked
 - `speech` (with an `action` field): speech service started, stopped or failed to start
 - `voice_note`: length, time taken and number of characters, or the error
+- `picture`: how many pictures a Telegram message had and the time taken to get them ready, or the error
 - `document_index`: how many files were indexed, unreadable or removed, and the time taken
 
 Browser calls also record `pageUrl` (and `targetUrl` for navigation) on `tool_proposed` and `policy_decision`.

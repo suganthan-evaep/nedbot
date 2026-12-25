@@ -1,12 +1,22 @@
 import { Bot, GrammyError, InlineKeyboard, type Context } from "grammy";
 import { audit, redact } from "../audit/log.ts";
 import { ConfigError } from "../config.ts";
+import { DocumentError } from "../documents/types.ts";
+import { toImagePart, type ImageReader } from "../images/reader.ts";
+import type { ImagePart } from "../llm/types.ts";
 import { MAX_VOICE_SECONDS, SpeechError, type Transcriber } from "../speech/service.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel, type IncomingMessage } from "./types.ts";
 
 const TELEGRAM_MAX_CHARS = 4000; // Telegram's hard limit is 4096
 
 const DOWNLOAD_TIMEOUT_MS = 30_000;
+/** Telegram doesn't let bots download more. */
+const MAX_DOWNLOAD_BYTES = 20_000_000;
+
+/** The pictures of an album arrive as separate messages. It is complete when no more came for this long. */
+const ALBUM_WAIT_MS = 1_000;
+
+const NO_CAPTION = "(The user sent this without a message. Say briefly what it shows, and ask what they want to do with it.)";
 
 /** Telegram fetches previewed links itself, which would open a URL the user never approved. */
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
@@ -27,21 +37,42 @@ interface PendingApproval {
   text: string;
 }
 
+interface PictureFile {
+  id: string;
+  bytes?: number;
+}
+
+/** One or more pictures sent together, with the text that came with them. */
+interface PictureMessage {
+  files: PictureFile[];
+  caption: string;
+  /** Resolves when all the pictures have arrived. */
+  complete: Promise<void>;
+  /** Starts the wait for another picture again. */
+  waitForMore(): void;
+}
+
 export class TelegramChannel implements Channel {
   readonly name = "telegram";
   private bot: Bot;
   private token: string;
   private allowedChatId: number;
+  private images: ImageReader;
   /** Not set when voice notes aren't installed. */
   private transcriber?: Transcriber;
   private pending = new Map<string, PendingApproval>();
+  /** Albums that haven't started running, by their Telegram id. */
+  private albums = new Map<string, PictureMessage>();
+  /** The last album that was turned down, so the user is told once instead of once per picture. */
+  private refusedAlbum?: string;
   /** Requests run one after another, so approvals never interleave. */
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(botToken: string, allowedChatId: number, transcriber?: Transcriber) {
+  constructor(botToken: string, allowedChatId: number, images: ImageReader, transcriber?: Transcriber) {
     this.bot = new Bot(botToken);
     this.token = botToken;
     this.allowedChatId = allowedChatId;
+    this.images = images;
     this.transcriber = transcriber;
   }
 
@@ -66,14 +97,14 @@ export class TelegramChannel implements Channel {
       }
     });
 
-    this.bot.command("start", (ctx) => ctx.reply("Hi! Send me a request as text or a voice note."));
+    this.bot.command("start", (ctx) => ctx.reply("Hi! Send me a request as text or a voice note, or a picture with your question as its caption."));
 
     this.bot.on("callback_query:data", (ctx) => this.onButton(ctx));
 
     // The model treats what arrives here as the user's own instructions. A forwarded message
     // may be someone else's words, so it never becomes a request.
     this.bot.on("message:forward_origin", (ctx) =>
-      ctx.reply("I don't act on forwarded messages, because someone else may have written them. To use one, copy its text into your own message."),
+      this.refuse(ctx, "I don't act on forwarded messages, because someone else may have written them. To use one, copy its text into your own message."),
     );
 
     this.bot.on("message:text", async (ctx) => {
@@ -103,7 +134,24 @@ export class TelegramChannel implements Channel {
       });
     });
 
-    this.bot.on("message", (ctx) => ctx.reply("I can only read text messages and voice notes."));
+    // The caption is the request. Text inside the picture isn't: the system prompt says so.
+    this.bot.on("message:photo", async (ctx) => {
+      const largest = ctx.message.photo.at(-1)!;
+      this.onPicture(ctx.message, { id: largest.file_id, bytes: largest.file_size }, handler);
+      await ctx.replyWithChatAction("typing").catch(() => {});
+    });
+
+    this.bot.on("message:document", async (ctx) => {
+      const { file_id: id, file_size: bytes, mime_type: type } = ctx.message.document;
+      if (!type?.startsWith("image/")) {
+        await this.refuse(ctx, "The only files I can open here are pictures. Put other files in a granted folder on your laptop and ask me about them.");
+        return;
+      }
+      this.onPicture(ctx.message, { id, bytes }, handler);
+      await ctx.replyWithChatAction("typing").catch(() => {});
+    });
+
+    this.bot.on("message", (ctx) => this.refuse(ctx, "I can only read text messages, voice notes and pictures."));
 
     this.bot.catch((err) => console.error("Telegram error:", redact(String(err.error))));
 
@@ -120,6 +168,60 @@ export class TelegramChannel implements Channel {
 
   private enqueue(task: () => Promise<void>): void {
     this.queue = this.queue.then(task).catch((err) => console.error("Request failed:", redact(String(err))));
+  }
+
+  /** Explain why a message isn't used: once for a whole album. */
+  private async refuse(ctx: Context, reason: string): Promise<void> {
+    const album = ctx.message?.media_group_id;
+    if (album && album === this.refusedAlbum) return;
+    this.refusedAlbum = album;
+    await ctx.reply(reason);
+  }
+
+  private onPicture(
+    message: { chat: { id: number }; caption?: string; media_group_id?: string },
+    file: PictureFile,
+    handler: (message: IncomingMessage) => Promise<void>,
+  ): void {
+    const albumId = message.media_group_id;
+    let pictures = albumId ? this.albums.get(albumId) : undefined;
+    if (!pictures) {
+      const created = (pictures = newPictureMessage(albumId !== undefined));
+      if (albumId) this.albums.set(albumId, created);
+      const conversationId = String(message.chat.id);
+      // An album takes its place in the queue with its first picture, so a text sent after it can't overtake it.
+      this.enqueue(async () => {
+        await created.complete;
+        if (albumId) this.albums.delete(albumId);
+        const images = await this.readPictures(conversationId, created.files);
+        if (images) await handler({ conversationId, text: created.caption || NO_CAPTION, images });
+      });
+    }
+    pictures.files.push(file);
+    pictures.caption = [pictures.caption, message.caption].filter(Boolean).join("\n");
+    pictures.waitForMore();
+  }
+
+  /** Download pictures and get them ready for the model. Returns undefined, and tells the user why, if one can't be used. */
+  private async readPictures(conversationId: string, files: PictureFile[]): Promise<ImagePart[] | undefined> {
+    const started = Date.now();
+    const results = await Promise.allSettled(
+      files.map(async ({ id, bytes = 0 }) => {
+        if (bytes > MAX_DOWNLOAD_BYTES) throw new DocumentError(`It is larger than ${MAX_DOWNLOAD_BYTES / 1e6} MB, the most Telegram lets me download.`);
+        return toImagePart(await this.images.read({ bytes: await this.download(id) }));
+      }),
+    );
+    const failed = results.findIndex((r) => r.status === "rejected");
+    if (failed === -1) {
+      audit("picture", { conversationId, count: files.length, ms: Date.now() - started });
+      return results.map((r) => (r as PromiseFulfilledResult<ImagePart>).value);
+    }
+    const err: unknown = (results[failed] as PromiseRejectedResult).reason;
+    const reason = redact(err instanceof Error ? err.message : String(err));
+    audit("picture", { conversationId, count: files.length, error: reason });
+    const which = files.length > 1 ? `picture ${failed + 1} of ${files.length}, so I haven't started on your request` : "that picture";
+    await this.sendReply(conversationId, `I couldn't use ${which}. ${err instanceof DocumentError ? reason : "I couldn't download it from Telegram."}`);
+    return undefined;
   }
 
   /** Turn a voice note into text and show the user what was heard. Returns undefined if there is nothing to run. */
@@ -202,4 +304,19 @@ export class TelegramChannel implements Channel {
       .editMessageText(pending.chatId, pending.messageId, `${pending.text}\n\n${RESULT[decision]}`, NO_PREVIEW)
       .catch(() => {});
   }
+}
+
+function newPictureMessage(isAlbum: boolean): PictureMessage {
+  if (!isAlbum) return { files: [], caption: "", complete: Promise.resolve(), waitForMore: () => {} };
+  const { promise, resolve } = Promise.withResolvers<void>();
+  let timer: NodeJS.Timeout | undefined;
+  return {
+    files: [],
+    caption: "",
+    complete: promise,
+    waitForMore: () => {
+      clearTimeout(timer);
+      timer = setTimeout(resolve, ALBUM_WAIT_MS);
+    },
+  };
 }

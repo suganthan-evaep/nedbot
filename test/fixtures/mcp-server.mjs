@@ -1,4 +1,4 @@
-// A tiny MCP server for tests: one tool that is slow, one that dies mid-call, and one that needs a signed approval.
+// A tiny MCP server for tests: one tool that is slow, one that dies mid-call, one that returns a picture, and one that needs a signed approval.
 import { createHmac, randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -12,6 +12,8 @@ server.registerTool("slow", {}, async () => {
 });
 server.registerTool("crash", {}, async () => process.exit(1));
 server.registerTool("quick", {}, async () => reply("done"));
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+server.registerTool("picture", {}, async () => ({ content: [{ type: "text", text: "a dot" }, { type: "image", mimeType: "image/png", data: PNG }, { type: "audio", mimeType: "audio/wav", data: "AAAA" }] }));
 
 const key = Buffer.from(process.env.APPROVAL_KEY ?? "", "hex");
 const prepared = new Map();

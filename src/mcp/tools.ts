@@ -1,11 +1,15 @@
 import { addSecret } from "../audit/log.ts";
-import type { JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
-import { ToolError, trimOutput, wrapUntrusted, type RiskLabel, type Tool, type ToolArgs } from "../tools/registry.ts";
+import { DocumentError } from "../documents/types.ts";
+import type { Picture } from "../images/prepare.ts";
+import { toImagePart, type ImageReader } from "../images/reader.ts";
+import type { ImagePart, JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
+import { ToolError, trimOutput, wrapUntrusted, type RiskLabel, type TextWithImages, type Tool, type ToolArgs } from "../tools/registry.ts";
 import type { McpCallResult, McpManager, McpToolInfo } from "./client.ts";
 import { MAIL_WEB_HOSTS, OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
 
 /** Cap on what one MCP result may add to Claude's context. */
 const MAX_OUTPUT_CHARS = 15_000;
+const MAX_OUTPUT_IMAGES = 10;
 
 /**
  * Arguments we never expose. Playwright's `filename` makes read tools (snapshot, screenshot,
@@ -32,6 +36,34 @@ function trimForModel(text: string): string {
     `Use browser_find to look for something specific.]\n` +
     trimOutput(text, MAX_OUTPUT_CHARS)
   );
+}
+
+/** What to know about a picture that isn't shown exactly as it is. */
+function pictureNote({ size, shown, original }: Picture): string {
+  if (size.height < shown.height) {
+    return (
+      `The picture is very tall (${original.width} x ${original.height} pixels), so only the top ${Math.round((100 * size.height) / shown.height)}% of it is shown. ` +
+      "To see something further down, take a screenshot of that element.\n"
+    );
+  }
+  return size.width < original.width ? "The picture is shown smaller than it is. To read small text, take a screenshot of that element.\n" : "";
+}
+
+/** Get a server's pictures ready for the model. One that can't be opened becomes a note: the call itself worked. */
+async function preparePictures(files: Uint8Array[], reader: ImageReader): Promise<{ notes: string; images: ImagePart[] }> {
+  let notes = files.length > MAX_OUTPUT_IMAGES ? `Only the first ${MAX_OUTPUT_IMAGES} of ${files.length} pictures are shown.\n` : "";
+  const images: ImagePart[] = [];
+  for (const bytes of files.slice(0, MAX_OUTPUT_IMAGES)) {
+    try {
+      const picture = await reader.read({ bytes });
+      notes += pictureNote(picture);
+      images.push(toImagePart(picture));
+    } catch (err) {
+      if (!(err instanceof DocumentError)) throw err;
+      notes += `A picture can't be shown. ${err.message}\n`;
+    }
+  }
+  return { notes, images };
 }
 
 function toSchema(info: McpToolInfo): JsonSchemaObject {
@@ -129,6 +161,7 @@ function approvalLines(info: McpToolInfo, args: ToolArgs, page: PageTracker): st
 export function buildMcpTools(
   manager: McpManager,
   policy: Record<string, McpRule>,
+  reader: ImageReader,
 ): { tools: Tool[]; unlabeled: string[] } {
   const pages = new Map<string, PageTracker>();
   const unlabeled: string[] = [];
@@ -146,6 +179,12 @@ export function buildMcpTools(
       const wrapped = wrapUntrusted(info.qualifiedName, trimForModel(result.text));
       if (result.isError) throw new ToolError(wrapped);
       return wrapped;
+    };
+    const toModelWithPictures = async (result: McpCallResult): Promise<string | TextWithImages> => {
+      const text = toModel(result);
+      if (!result.images?.length) return text;
+      const { notes, images } = await preparePictures(result.images, reader);
+      return { text: notes + text, images };
     };
     // Tools that take an `approval` only run what was prepared first, so the user sees what the server will really do.
     const canPrepare = "approval" in ((info.inputSchema.properties ?? {}) as object);
@@ -189,7 +228,7 @@ export function buildMcpTools(
             return `The browser is now on Outlook or Teams, so the page is not shown. ${MAIL_WEB_REFUSED} To go on browsing, navigate to another site.`;
           }
         }
-        return toModel(result);
+        return toModelWithPictures(result);
       },
     };
   });

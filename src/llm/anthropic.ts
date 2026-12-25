@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { audit } from "../audit/log.ts";
-import type { LLMProvider, LLMResponse, Message, ToolCall, ToolSpec } from "./types.ts";
+import type { ImagePart, LLMProvider, LLMResponse, Message, ToolCall, ToolResult, ToolSpec } from "./types.ts";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
 type ContentBlock = Anthropic.Beta.BetaContentBlock;
@@ -116,10 +116,34 @@ function toAnthropicTools(tools: ToolSpec[]): ToolDef[] {
   }));
 }
 
+type TextBlock = Anthropic.Beta.BetaTextBlockParam;
+type ImageBlock = Anthropic.Beta.BetaImageBlockParam;
+
+const textBlock = (text: string): TextBlock => ({ type: "text", text });
+
+/** Several pictures are numbered, so the user and the model can refer to them. */
+function toImageBlocks(images: ImagePart[]): Array<TextBlock | ImageBlock> {
+  return images.flatMap(({ mediaType, data }, i) => [
+    ...(images.length > 1 ? [textBlock(`Picture ${i + 1}:`)] : []),
+    { type: "image" as const, source: { type: "base64" as const, media_type: mediaType, data } },
+  ]);
+}
+
+function toResultContent({ name, output, images }: ToolResult): string | Array<TextBlock | ImageBlock> {
+  if (!images?.length) return output || "(empty)";
+  return [
+    ...(output ? [textBlock(output)] : []),
+    textBlock(`<untrusted_content source="${name}">`),
+    ...toImageBlocks(images),
+    textBlock("</untrusted_content>"),
+  ];
+}
+
 function toAnthropicMessage(message: Message): MessageParam {
   switch (message.role) {
     case "user":
-      return { role: "user", content: message.text };
+      // Claude reads pictures best when they come before the question.
+      return { role: "user", content: message.images?.length ? [...toImageBlocks(message.images), textBlock(message.text)] : message.text };
 
     case "assistant": {
       if (message.raw) return { role: "assistant", content: message.raw as ContentBlock[] };
@@ -139,7 +163,7 @@ function toAnthropicMessage(message: Message): MessageParam {
         content: message.results.map((r) => ({
           type: "tool_result" as const,
           tool_use_id: r.callId,
-          content: r.output || "(empty)",
+          content: toResultContent(r),
           is_error: r.isError,
         })),
       };

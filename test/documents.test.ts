@@ -124,12 +124,12 @@ test("read_file says why a file can't be read", async () => {
   await assert.rejects(read({ path: "broken.pdf" }), /damaged or not a real PDF/);
   await assert.rejects(read({ path: "broken.xlsx" }), /damaged or not a real Office file/);
   await assert.rejects(read({ path: "old.doc" }), /old \.doc format/);
-  await assert.rejects(read({ path: "photo.jpg" }), /binary file/);
+  await assert.rejects(read({ path: "photo.jpg" }), /It is a picture\. Use read_image/);
 });
 
 test("read_file names the pages without text", async () => {
   const read = readIn(folder({ "mixed.pdf": makePdf([pdfText("typed page"), DRAWING_ONLY]) }));
-  assert.match(await read({ path: "mixed.pdf" }), /No text on 1 of 2 pages \(blank or scanned\): 2\.\n[\s\S]*typed page/);
+  assert.match(await read({ path: "mixed.pdf" }), /No text on 1 of 2 pages \(blank or scanned\): 2\. read_image can show them\.\n[\s\S]*typed page/);
 });
 
 test("read_file refuses a zip that unpacks to too much", async () => {

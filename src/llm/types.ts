@@ -30,15 +30,24 @@ export interface ToolCall {
   args: Record<string, unknown>;
 }
 
+/** A picture, already prepared for the model (see src/images/prepare.ts). */
+export interface ImagePart {
+  mediaType: "image/jpeg" | "image/png";
+  /** The file, base64-encoded. */
+  data: string;
+}
+
 export interface ToolResult {
   callId: string;
   name: string;
   output: string;
+  /** Pictures that go with the output. They count as untrusted content. */
+  images?: ImagePart[];
   isError: boolean;
 }
 
 export type Message =
-  | { role: "user"; text: string }
+  | { role: "user"; text: string; images?: ImagePart[] }
   | {
       role: "assistant";
       text: string;

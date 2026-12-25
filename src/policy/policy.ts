@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { audit, omitted, redact } from "../audit/log.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel } from "../channels/types.ts";
-import type { ToolCall, ToolResult } from "../llm/types.ts";
+import type { ImagePart, ToolCall, ToolResult } from "../llm/types.ts";
 import { OutcomeUnknownError, ToolError, validateArgs, type PreparedCall, type Tool, type ToolArgs, type ToolRegistry } from "../tools/registry.ts";
 
 /**
@@ -17,7 +17,7 @@ const MAX_REFUSALS = 2;
 
 /** Safety state of one conversation. Kept until the app restarts. */
 export interface ConversationState {
-  /** True once a private tool (mail, calendar, chats, documents) has returned content. */
+  /** True once a private tool (mail, calendar, chats, documents, pictures) has returned content, or the user has sent a picture. */
   sawPrivate: boolean;
   /** True once a tool has returned data from this computer (files, command output). */
   sawLocalData: boolean;
@@ -45,6 +45,11 @@ export interface PolicyContext {
 export function loggableArgs(tool: Tool | undefined, args: Record<string, unknown>): unknown {
   if (tool?.private) return omitted(JSON.stringify(args));
   return tool?.displayArgs?.(args) ?? args;
+}
+
+/** Pictures as they may be logged: how many and how large, never what is in them. */
+export function loggableImages(images: ImagePart[]): unknown {
+  return images.map(({ mediaType, data }) => ({ mediaType, bytes: Buffer.byteLength(data, "base64") }));
 }
 
 function deepFreeze<T>(value: T): T {
@@ -148,7 +153,7 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
       args: tool.displayArgs?.(args) ?? args,
       details: [
         ...(mayLeak
-          ? ["Why: this chat has read your files, mail, calendar or chats. Check that the address doesn't contain any of it."]
+          ? ["Why: this chat has read your files, mail, calendar, chats or pictures. Check that the address doesn't contain any of it."]
           : []),
         ...(tool.approvalDetails?.(args) ?? []),
       ],
@@ -188,7 +193,8 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
     if (tool.private) ctx.state.sawPrivate = true;
     if (tool.localData) ctx.state.sawLocalData = true;
     if (started) started.outcome = "done";
-    result = { callId: call.id, name: tool.name, output: redact(output), isError: false };
+    const { text, images } = typeof output === "string" ? { text: output } : output;
+    result = { callId: call.id, name: tool.name, output: redact(text), ...(images?.length ? { images } : {}), isError: false };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (started && err instanceof OutcomeUnknownError) {
@@ -207,6 +213,7 @@ export async function executeToolCall(call: ToolCall, ctx: PolicyContext): Promi
     tool: tool.name,
     isError: result.isError,
     output: tool.private ? omitted(result.output) : result.output,
+    ...(result.images ? { images: loggableImages(result.images) } : {}),
   });
   return result;
 }
