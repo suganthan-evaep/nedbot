@@ -27,7 +27,8 @@
         "M365_TENANT_ID": "${M365_TENANT_ID:-}",
         "M365_ALLOW_DRAFTS": "${M365_ALLOW_DRAFTS:-}",
         "M365_ALLOW_SEND": "${M365_ALLOW_SEND:-}",
-        "M365_ALLOWED_RECIPIENT_DOMAINS": "${M365_ALLOWED_RECIPIENT_DOMAINS:-}"
+        "M365_ALLOWED_RECIPIENT_DOMAINS": "${M365_ALLOWED_RECIPIENT_DOMAINS:-}",
+        "M365_MAX_FILE_MB": "25"
       },
       "approvalKeyEnv": "M365_APPROVAL_KEY",
       "enabled": true

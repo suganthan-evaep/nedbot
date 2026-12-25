@@ -6,6 +6,7 @@ import { Agent } from "../src/agent/loop.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel } from "../src/channels/types.ts";
 import { PROJECT_ROOT } from "../src/config.ts";
 import type { LLMResponse, Message, ToolCall, ToolSpec } from "../src/llm/types.ts";
+import { Extractor } from "../src/documents/extractor.ts";
 import { ImageReader } from "../src/images/reader.ts";
 import { McpManager } from "../src/mcp/client.ts";
 import { loadMcpConfig } from "../src/mcp/config.ts";
@@ -36,7 +37,7 @@ after(() => manager.shutdown());
 
 function setup(answer: ApprovalDecision) {
   const registry = new ToolRegistry();
-  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader()).tools) registry.register(t);
+  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader(), new Extractor()).tools) registry.register(t);
   const prompts: ApprovalRequest[] = [];
   const offered: ToolSpec[][] = [];
   const seen: Message[][] = [];

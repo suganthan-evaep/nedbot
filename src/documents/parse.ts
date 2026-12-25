@@ -56,9 +56,9 @@ async function readPages(pdf: Awaited<ReturnType<typeof getDocumentProxy>>): Pro
     else doc.add({ label: `page ${page}`, name: String(page) }, `[page ${page}]\n${text}`);
   });
   if (empty.length === pages.length) {
-    throw new DocumentError(`It has no text, so it is probably a scan. read_image can show its pages (1 to ${pages.length}).`);
+    throw new DocumentError(`It has no text, so it is probably a scan. Its pages (1 to ${pages.length}) can be shown as pictures instead.`);
   }
-  if (empty.length > 0) doc.note(`No text on ${empty.length} of ${pages.length} pages (blank or scanned): ${shorten(empty)}. read_image can show them.`);
+  if (empty.length > 0) doc.note(`No text on ${empty.length} of ${pages.length} pages (blank or scanned): ${shorten(empty)}. They can be shown as pictures instead.`);
   return doc.build("PDF");
 }
 

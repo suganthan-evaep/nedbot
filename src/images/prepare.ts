@@ -129,8 +129,9 @@ export async function preparePicture(bytes: Buffer, { region, page }: { region?:
   const original: Size = { width: image.bitmap.width, height: image.bitmap.height };
 
   const visible: Size = { width: original.width, height: Math.min(original.height, original.width * MAX_HEIGHT_RATIO) };
-  const scale = fit(visible).width / visible.width;
-  const shown: Size = { width: Math.round(original.width * scale), height: Math.round(original.height * scale) };
+  const fitted = fit(visible);
+  const scale = fitted.width / visible.width;
+  const shown: Size = visible.height === original.height ? fitted : { width: fitted.width, height: Math.round(original.height * scale) };
 
   const area = region ? toOriginal(region, scale, original, shown) : { left: 0, top: 0, ...visible };
   if (area.width < original.width || area.height < original.height) {

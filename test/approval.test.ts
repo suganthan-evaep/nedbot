@@ -8,6 +8,7 @@ import { CliChannel } from "../src/channels/cli.ts";
 import { formatApproval, type ApprovalDecision, type ApprovalRequest, type Channel } from "../src/channels/types.ts";
 import { PROJECT_ROOT } from "../src/config.ts";
 import type { LLMResponse, Message, ToolCall } from "../src/llm/types.ts";
+import { Extractor } from "../src/documents/extractor.ts";
 import { ImageReader } from "../src/images/reader.ts";
 import { McpManager } from "../src/mcp/client.ts";
 import { MAIL_WEB_HOSTS, MCP_TOOL_POLICY } from "../src/mcp/tool-policy.ts";
@@ -54,7 +55,7 @@ function setup(answer: Answer, serve: (tool: string, args: any) => string | Prom
     },
   } as unknown as McpManager;
   const registry = new ToolRegistry();
-  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader()).tools) registry.register(t);
+  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader(), new Extractor()).tools) registry.register(t);
 
   const script: Array<LLMResponse | Error> = [];
   const llm = {

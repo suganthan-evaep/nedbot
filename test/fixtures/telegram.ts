@@ -16,13 +16,11 @@ interface Options {
   userId?: number;
   /** Messages that arrive half a second after the first ones. */
   later?: object[];
-  /** How long to listen. */
-  ms?: number;
 }
 
 /** Run the real channel against a fake Telegram that delivers `messages`, then goes quiet. Returns what happened, in order. */
 export async function deliver(messages: object[], options: Options = {}): Promise<{ events: string[]; requests: IncomingMessage[] }> {
-  const { transcriber, images = new ImageReader(), chatId = CHAT, userId = chatId, later = [], ms = 150 } = options;
+  const { transcriber, images = new ImageReader(), chatId = CHAT, userId = chatId, later = [] } = options;
   const channel = new TelegramChannel(TOKEN, CHAT, images, transcriber);
   const bot = (channel as any).bot;
   const events: string[] = [];
@@ -53,7 +51,9 @@ export async function deliver(messages: object[], options: Options = {}): Promis
     events.push(`request: ${m.text}`);
     requests.push(m);
   });
-  await new Promise((r) => setTimeout(r, ms));
+  // The bot asks for more only when it has taken in every message. Then wait for the work it queued.
+  while (polls <= batches.length) await new Promise((r) => setTimeout(r, 5));
+  await (channel as any).queue;
   await bot.stop();
   await receiving;
   return { events, requests };

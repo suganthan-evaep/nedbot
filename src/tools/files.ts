@@ -128,20 +128,25 @@ export function readFileTool(allowedFolders: string[], extractor: Extractor): To
         throw err;
       }
 
-      const { kind, text, notes } = document;
-      const start = typeof args.section === "string" ? findSection(document, args.section).start : Number(args.offset ?? 0);
-      if (start < 0 || (start > 0 && start >= text.length)) {
-        throw new ToolError(`There is nothing at offset ${start}: the file has ${text.length} characters.`);
-      }
-      const end = cutPoint(text, start, start + MAX_READ_CHARS, text.length);
-      const status = [
-        `${kind} file, characters ${start} to ${end} of ${text.length}.`,
-        ...(end < text.length ? [`To read on, call read_file with offset ${end}.`] : []),
-        ...notes,
-      ];
-      return `${status.join(" ")}\n${wrapUntrusted("read_file", text.slice(start, end))}`;
+      return showText("read_file", document, { section: args.section as string | undefined, offset: args.offset as number | undefined });
     },
   };
+}
+
+/** One part of a document, and how to get the next one from the same tool. */
+export function showText(tool: string, document: ExtractedDocument, from: { section?: string; offset?: number }): string {
+  const { kind, text, notes } = document;
+  const start = typeof from.section === "string" ? findSection(document, from.section).start : Number(from.offset ?? 0);
+  if (start < 0 || (start > 0 && start >= text.length)) {
+    throw new ToolError(`There is nothing at offset ${start}: the file has ${text.length} characters.`);
+  }
+  const end = cutPoint(text, start, start + MAX_READ_CHARS, text.length);
+  const status = [
+    `${kind} file, characters ${start} to ${end} of ${text.length}.`,
+    ...(end < text.length ? [`To read on, call ${tool} with offset ${end}.`] : []),
+    ...notes,
+  ];
+  return `${status.join(" ")}\n${wrapUntrusted(tool, text.slice(start, end))}`;
 }
 
 function findSection({ sections }: ExtractedDocument, wanted: string): Section {

@@ -29,4 +29,10 @@ export class Extractor extends ParserProcess<ParseRequest, ExtractedDocument> {
     const bytes = await fs.readFile(file);
     return parsed ? this.parse({ bytes, extension }) : readText(bytes, extension);
   }
+
+  /** The same for a PDF that isn't a file here. */
+  async extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
+    if (bytes.length > MAX_DOCUMENT_BYTES) throw new DocumentError(`It is too large (${bytes.length} bytes, limit ${MAX_DOCUMENT_BYTES}).`);
+    return this.parse({ bytes, extension: ".pdf" });
+  }
 }

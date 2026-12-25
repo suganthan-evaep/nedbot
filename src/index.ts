@@ -60,7 +60,7 @@ async function main(): Promise<void> {
   const mcp = new McpManager(loadMcpConfig());
   const { started, failed } = await mcp.startAll();
   for (const f of failed) console.warn(`Warning: MCP server "${f.server}" did not start: ${f.error}`);
-  const { tools: mcpTools, unlabeled } = buildMcpTools(mcp, MCP_TOOL_POLICY, images);
+  const { tools: mcpTools, unlabeled } = buildMcpTools(mcp, MCP_TOOL_POLICY, images, reader);
   for (const tool of mcpTools) registry.register(tool);
   if (unlabeled.length > 0) {
     console.warn(`Warning: blocked ${unlabeled.length} MCP tool(s) with no label in src/mcp/tool-policy.ts: ${unlabeled.join(", ")}`);
