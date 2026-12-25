@@ -118,14 +118,14 @@ Name a picture file in a granted folder (JPEG, PNG, WebP, GIF, BMP or TIFF), for
 
 It can also take **screenshots in the browser**, for things that only show in the picture of a page, such as charts, maps and layout: `Open example.com and tell me what the banner looks like`.
 
-In Telegram, you can also [send it a picture](#photos-and-pictures).
+In Telegram, you can also [send it a picture](#photos-and-pictures). With Microsoft 365 connected, it can look at [pictures in your mail and Teams chats](#pictures-and-pdfs-in-mail-and-teams).
 
 What to know:
 
 - **Large pictures are made smaller,** because Claude can't use more than about 3.7 megapixels. It can zoom in on one part at full sharpness, for example to read small print.
 - **Check numbers that matter.** Claude can misread handwriting, blurry photos and small or crowded text, and it can miscount things.
 - **In PDFs, it sees only scanned pages.** It puts the page together from the pictures in it. Typed text is read with `read_file`, but drawings and charts that aren't pictures don't show.
-- **Limits:** 50 MB per file and 50 megapixels per picture. Of an animation or a TIFF with several pages, only the first is shown.
+- **Limits:** 50 MB per file (20 MB in Telegram, 25 MB in mail and Teams) and 50 megapixels per picture. Of an animation or a TIFF with several pages, only the first is shown.
 - **HEIC, the iPhone's own format, doesn't open.** Save or export it as JPEG first.
 - **Pictures aren't searchable.** `search_documents` doesn't look inside them.
 - **Cost:** a picture uses at most about 4,800 input tokens, roughly 1 cent with the default model, and much less when it is sent again within 5 minutes. A conversation keeps its latest 10 to 20 pictures.
@@ -322,16 +322,22 @@ These are labelled `read` in `src/mcp/tool-policy.ts`, so they run without an ap
 | Tool | What it returns | Permission |
 |---|---|---|
 | `m365__mail_search` | Up to 10 messages matching a query, sender and/or date range | `Mail.Read` |
-| `m365__mail_read` | One message by id, as plain text trimmed to about 4,000 characters | `Mail.Read` |
+| `m365__mail_read` | One message by id, as plain text trimmed to about 4,000 characters, with a list of its attachments | `Mail.Read` |
+| `m365__mail_read_image` | One picture attached to a message or pasted into it | `Mail.Read` |
+| `m365__mail_read_pdf` | One attached PDF: its text, a part at a time, or a scanned page as a picture | `Mail.Read` |
 | `m365__calendar_list` | Events between two dates (default: today plus 7 days) | `Calendars.Read` |
 | `m365__teams_list_chats` | Up to 20 recent chats | `Chat.Read` |
 | `m365__teams_read_chat` | Up to 20 recent messages in one chat, oldest first | `Chat.Read` |
+| `m365__teams_read_image` | One picture pasted into a chat message | `Chat.Read` |
 
 Try in the assistant:
 
 - `What's on my calendar this week?`
 - `Any mail from Bob since Monday?`
 - `Summarise my latest Teams chat`
+- `What's the total on the receipt Bob emailed me?`
+- `What's the notice period in the contract attached to Ann's mail?`
+- `What does the screenshot in my chat with Ann show?`
 
 **Prompt-injection guard.** Everything written by other people (mail, invites, chat messages, names) is wrapped in `<untrusted_content>` tags. The system prompt tells the model never to follow instructions inside them. Any tag inside the content that could close the wrapper early is defused.
 
@@ -340,6 +346,17 @@ Try in the assistant:
 **Link previews are off in Telegram**, because Telegram would open the links itself.
 
 If you aren't signed in or your sign-in has expired, run `npm run m365:login`. The server keeps its own log of tool calls in `%USERPROFILE%\.m365-mcp\audit.jsonl`: no message content, but it does include your search terms and the recipients of what you send.
+
+#### Pictures and PDFs in mail and Teams
+
+The assistant can read PDFs attached to an email, and look at pictures attached to an email or pasted into an email or a Teams chat. This needs no new permissions, so you don't have to sign in again.
+
+- **Pictures** work as described under [Pictures](#pictures): the assistant can zoom in to read small print, and it removes their hidden data before Claude sees them.
+- **PDFs** work like the ones in your folders. Typed text is read as text, and scanned pages are looked at one at a time. Drawings and charts that aren't pictures don't show.
+- **Nothing is saved.** Attachments are kept in memory, opened in the locked-down processes and stay out of the log. `search_documents` doesn't find them.
+- **Files shared in Teams,** also pictures (with the paperclip, or from OneDrive), can't be opened. That would need permission to change your files.
+- **Word, Excel and other attachments** are listed by name, but not opened. Save them to a granted folder to ask about them.
+- **The limit is 25 MB per file,** set by `M365_MAX_FILE_MB` in `mcp.config.json`. More than 35 doesn't work, because the assistant accepts at most 50 MB per answer and a file grows by a third on the way.
 
 ### 4. Drafts and sending (off by default)
 
@@ -419,6 +436,7 @@ Every tool that isn't read-only asks first, in the terminal or in Telegram:
 | `src/tools/read-image.ts` | `read_image` (read). |
 | `src/images/prepare.ts` | Turns a picture upright, shrinks it to what Claude can use and writes it anew without metadata. |
 | `src/images/pdf-page.ts` | Rebuilds a scanned PDF page from the pictures on it. |
+| `src/mcp/pdf-attachments.ts` | Reads a PDF that an MCP server passes on, such as a mail attachment, without saving it. |
 | `src/images/reader.ts` | Hands pictures to `worker.ts`, the locked-down process that runs `prepare.ts`. |
 | `src/documents/document-index.ts` | The full-text index (SQLite FTS5, built into Node.js): keeps it up to date and searches it. |
 | `src/documents/extractor.ts` | Reads files into text. Hands PDF, Word and Excel to `worker.ts`, a locked-down process. |

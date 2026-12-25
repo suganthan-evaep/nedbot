@@ -14,6 +14,9 @@ server.registerTool("crash", {}, async () => process.exit(1));
 server.registerTool("quick", {}, async () => reply("done"));
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 server.registerTool("picture", {}, async () => ({ content: [{ type: "text", text: "a dot" }, { type: "image", mimeType: "image/png", data: PNG }, { type: "audio", mimeType: "audio/wav", data: "AAAA" }] }));
+// Decoders ignore what comes after the picture, so this is an easy way to a large file.
+server.registerTool("large_picture", {}, async () => ({ content: [{ type: "image", mimeType: "image/png", data: Buffer.concat([Buffer.from(PNG, "base64"), Buffer.alloc(25_000_000)]).toString("base64") }] }));
+server.registerTool("pdf", {}, async () => ({ content: [{ type: "text", text: "a PDF" }, { type: "resource", resource: { uri: "attachment:file", mimeType: "application/pdf", blob: Buffer.from("%PDF-1.7").toString("base64") } }] }));
 
 const key = Buffer.from(process.env.APPROVAL_KEY ?? "", "hex");
 const prepared = new Map();

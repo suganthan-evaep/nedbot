@@ -40,11 +40,11 @@ async function rebuildPage(pdf: Awaited<ReturnType<typeof getDocumentProxy>>, nu
   const hasText = (await page.getTextContent()).items.some((item) => "str" in item && item.str.trim() !== "");
   const parts = (await extractImages(pdf, number)).filter((p) => p.width > 0 && p.height > 0);
   if (parts.length === 0) {
-    throw new DocumentError(`Page ${number} has no picture that can be shown.${hasText ? " It has text, which read_file can read." : ""}`);
+    throw new DocumentError(`Page ${number} has no picture that can be shown.${hasText ? " It has text to read instead." : ""}`);
   }
 
   const box = around(parts.map((p) => p.bounds));
-  const notes = hasText ? ["This page also has text, which read_file can read."] : [];
+  const notes = hasText ? ["This page also has text to read."] : [];
   const [left, bottom, right, top] = page.view;
   if (box.width * box.height < WHOLE_PAGE * (right - left) * (top - bottom)) {
     notes.push("Only the pictures on this page are shown, not the text or drawings around them.");

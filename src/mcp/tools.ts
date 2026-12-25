@@ -1,11 +1,14 @@
 import { addSecret } from "../audit/log.ts";
+import type { Extractor } from "../documents/extractor.ts";
 import { DocumentError } from "../documents/types.ts";
-import type { Picture } from "../images/prepare.ts";
+import type { Picture, Region } from "../images/prepare.ts";
 import { toImagePart, type ImageReader } from "../images/reader.ts";
 import type { ImagePart, JsonSchemaObject, JsonSchemaProperty } from "../llm/types.ts";
+import { describePicture, REGION_PARAMETER, toRegion } from "../tools/read-image.ts";
 import { ToolError, trimOutput, wrapUntrusted, type RiskLabel, type TextWithImages, type Tool, type ToolArgs } from "../tools/registry.ts";
 import type { McpCallResult, McpManager, McpToolInfo } from "./client.ts";
-import { MAIL_WEB_HOSTS, OUTBOUND_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
+import { PDF_HINT, PDF_PARAMETERS, PdfAttachments } from "./pdf-attachments.ts";
+import { MAIL_WEB_HOSTS, OUTBOUND_TOOLS, PDF_TOOLS, PICTURE_TOOLS, PRIVATE_SERVERS, type McpRule } from "./tool-policy.ts";
 
 /** Cap on what one MCP result may add to Claude's context. */
 const MAX_OUTPUT_CHARS = 15_000;
@@ -38,8 +41,8 @@ function trimForModel(text: string): string {
   );
 }
 
-/** What to know about a picture that isn't shown exactly as it is. */
-function pictureNote({ size, shown, original }: Picture): string {
+/** What to know about a screenshot that isn't shown exactly as it is. */
+function screenshotNote({ size, shown, original }: Picture): string {
   if (size.height < shown.height) {
     return (
       `The picture is very tall (${original.width} x ${original.height} pixels), so only the top ${Math.round((100 * size.height) / shown.height)}% of it is shown. ` +
@@ -50,13 +53,18 @@ function pictureNote({ size, shown, original }: Picture): string {
 }
 
 /** Get a server's pictures ready for the model. One that can't be opened becomes a note: the call itself worked. */
-async function preparePictures(files: Uint8Array[], reader: ImageReader): Promise<{ notes: string; images: ImagePart[] }> {
+async function preparePictures(
+  files: Uint8Array[],
+  reader: ImageReader,
+  note: (picture: Picture) => string,
+  region?: Region,
+): Promise<{ notes: string; images: ImagePart[] }> {
   let notes = files.length > MAX_OUTPUT_IMAGES ? `Only the first ${MAX_OUTPUT_IMAGES} of ${files.length} pictures are shown.\n` : "";
   const images: ImagePart[] = [];
   for (const bytes of files.slice(0, MAX_OUTPUT_IMAGES)) {
     try {
-      const picture = await reader.read({ bytes });
-      notes += pictureNote(picture);
+      const picture = await reader.read({ bytes, region });
+      notes += note(picture);
       images.push(toImagePart(picture));
     } catch (err) {
       if (!(err instanceof DocumentError)) throw err;
@@ -66,8 +74,20 @@ async function preparePictures(files: Uint8Array[], reader: ImageReader): Promis
   return { notes, images };
 }
 
+/** Arguments the app adds to a server's tool, and handles itself. */
+function ownParameters({ qualifiedName }: McpToolInfo): Record<string, JsonSchemaProperty> {
+  if (PICTURE_TOOLS.has(qualifiedName)) return { region: REGION_PARAMETER };
+  return PDF_TOOLS.has(qualifiedName) ? PDF_PARAMETERS : {};
+}
+
+/** Tells those apart from what the server gets. */
+function splitArgs(args: ToolArgs, own: Record<string, JsonSchemaProperty>): { ours: ToolArgs; theirs: ToolArgs } {
+  const pick = (mine: boolean) => Object.fromEntries(Object.entries(args).filter(([key]) => Object.hasOwn(own, key) === mine));
+  return { ours: pick(true), theirs: pick(false) };
+}
+
 function toSchema(info: McpToolInfo): JsonSchemaObject {
-  const props = (info.inputSchema.properties ?? {}) as Record<string, JsonSchemaProperty>;
+  const props = { ...(info.inputSchema.properties as Record<string, JsonSchemaProperty>), ...ownParameters(info) };
   const required = (info.inputSchema.required as string[] | undefined) ?? [];
   return {
     type: "object",
@@ -162,8 +182,10 @@ export function buildMcpTools(
   manager: McpManager,
   policy: Record<string, McpRule>,
   reader: ImageReader,
+  documents: Extractor,
 ): { tools: Tool[]; unlabeled: string[] } {
   const pages = new Map<string, PageTracker>();
+  const pdfs = new PdfAttachments(documents, reader);
   const unlabeled: string[] = [];
 
   const tools = manager.tools().map((info): Tool => {
@@ -172,6 +194,8 @@ export function buildMcpTools(
     const page = pages.get(info.server) ?? new PageTracker();
     pages.set(info.server, page);
     const inBrowser = info.server === "playwright";
+    const returnsPicture = PICTURE_TOOLS.has(info.qualifiedName);
+    const returnsPdf = PDF_TOOLS.has(info.qualifiedName);
 
     const baseRisk: RiskLabel = rule === undefined ? "blocked" : typeof rule === "function" ? "interact" : rule;
 
@@ -180,10 +204,11 @@ export function buildMcpTools(
       if (result.isError) throw new ToolError(wrapped);
       return wrapped;
     };
-    const toModelWithPictures = async (result: McpCallResult): Promise<string | TextWithImages> => {
+    const toModelWithPictures = async (result: McpCallResult, region?: Region): Promise<string | TextWithImages> => {
       const text = toModel(result);
       if (!result.images?.length) return text;
-      const { notes, images } = await preparePictures(result.images, reader);
+      const note = returnsPicture ? (p: Picture) => `${describePicture(p, region)}\n` : screenshotNote;
+      const { notes, images } = await preparePictures(result.images, reader, note, region);
       return { text: notes + text, images };
     };
     // Tools that take an `approval` only run what was prepared first, so the user sees what the server will really do.
@@ -191,7 +216,7 @@ export function buildMcpTools(
 
     return {
       name: info.qualifiedName,
-      description: info.description,
+      description: returnsPdf ? `${info.description} ${PDF_HINT}` : info.description,
       risk: baseRisk,
       parameters: toSchema(info),
       riskFor: typeof rule === "function" ? (args) => rule(args as Record<string, unknown>) : undefined,
@@ -217,7 +242,17 @@ export function buildMcpTools(
         pageUrl: page.url,
         ...(info.name === "browser_navigate" && typeof args.url === "string" ? { targetUrl: args.url } : {}),
       }),
-      async run(args) {
+      async run(allArgs) {
+        const { ours, theirs: args } = splitArgs(allArgs, ownParameters(info));
+        if (returnsPdf) {
+          return pdfs.show(info.qualifiedName, JSON.stringify([info.qualifiedName, args]), ours, async () => {
+            const result = await manager.call(info.server, info.name, args as Record<string, unknown>);
+            const text = toModel(result); // throws if the server reports an error
+            if (!result.pdf) throw new ToolError(text);
+            return result.pdf;
+          });
+        }
+        const region = toRegion(ours.region);
         // From here on, these values are scrubbed from every log line (the server echoes them back).
         for (const s of secretValues(args)) addSecret(s);
         const result = await manager.call(info.server, info.name, args as Record<string, unknown>);
@@ -228,7 +263,7 @@ export function buildMcpTools(
             return `The browser is now on Outlook or Teams, so the page is not shown. ${MAIL_WEB_REFUSED} To go on browsing, navigate to another site.`;
           }
         }
-        return toModelWithPictures(result);
+        return toModelWithPictures(result, region);
       },
     };
   });

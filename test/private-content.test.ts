@@ -48,7 +48,7 @@ function setup(decision: ApprovalDecision, mail: { text: string; isError: boolea
   } as unknown as McpManager;
 
   const registry = new ToolRegistry();
-  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader()).tools) registry.register(t);
+  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, new ImageReader(), new Extractor()).tools) registry.register(t);
 
   registry.register(listFilesTool([folder]));
   registry.register(readFileTool([folder], new Extractor()));

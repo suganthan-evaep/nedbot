@@ -129,7 +129,7 @@ test("read_file says why a file can't be read", async () => {
 
 test("read_file names the pages without text", async () => {
   const read = readIn(folder({ "mixed.pdf": makePdf([pdfText("typed page"), DRAWING_ONLY]) }));
-  assert.match(await read({ path: "mixed.pdf" }), /No text on 1 of 2 pages \(blank or scanned\): 2\. read_image can show them\.\n[\s\S]*typed page/);
+  assert.match(await read({ path: "mixed.pdf" }), /No text on 1 of 2 pages \(blank or scanned\): 2\. They can be shown as pictures instead\.\n[\s\S]*typed page/);
 });
 
 test("read_file refuses a zip that unpacks to too much", async () => {

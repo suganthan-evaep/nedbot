@@ -23,8 +23,10 @@ import { BLUE, colourAt, picture, pngClaiming, RED, scannedPdf, sizeOf, withExif
 let log = "";
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "assistant-images-")));
 const reader = new ImageReader();
+const documents = new Extractor();
 after(() => {
   reader.stop();
+  documents.stop();
   fs.rmSync(base, { recursive: true, force: true });
 });
 mock.method(fs, "mkdirSync", () => undefined);
@@ -92,6 +94,14 @@ test("a region is cut off at the picture's edge, and one outside it is refused",
   assert.deepEqual(await sizeOf((await look("small.png", file, { left: 90, top: 40, width: 500, height: 500 })).data), { width: 10, height: 10 });
   await assert.rejects(look("small.png", file, { left: 100, top: 0, width: 10, height: 10 }), /outside the picture, which is 100 x 50 pixels/);
   await assert.rejects(look("small.png", file, { left: 0, top: 0, width: "all", height: 10 }), /region needs whole numbers/);
+});
+
+test("an ordinary scanned page isn't taken for a very tall picture", async () => {
+  for (const [width, height] of [[2480, 3508], [1654, 2339], [2550, 3300], [3508, 2480]]) {
+    const { text } = await look("a4.png", await picture(width, height, "image/png"));
+    assert.match(text, new RegExp(`^PNG picture, ${width} x ${height} pixels(, shown smaller at .*)?\\.$`));
+    assert.doesNotMatch(text, /only the top/);
+  }
 });
 
 test("only the top of a very tall picture is shown, and a region reaches the rest", async () => {
@@ -183,8 +193,8 @@ test("black-and-white scans with fax compression are shown", async () => {
 test("a PDF page says what its picture leaves out", async () => {
   const small = { ...scan, at: [10, 10, 50, 75] as [number, number, number, number] };
   const { text } = await look("mixed.pdf", scannedPdf([{ pictures: [small], text: "Invoice 42" }]));
-  assert.match(text, /This page also has text, which read_file can read. Only the pictures on this page are shown/);
-  await assert.rejects(look("typed.pdf", scannedPdf([{ pictures: [], text: "Invoice 42" }])), /Page 1 has no picture that can be shown. It has text, which read_file can read./);
+  assert.match(text, /This page also has text to read. Only the pictures on this page are shown/);
+  await assert.rejects(look("typed.pdf", scannedPdf([{ pictures: [], text: "Invoice 42" }])), /Page 1 has no picture that can be shown. It has text to read instead./);
 });
 
 test("read_image says why a PDF page can't be shown", async () => {
@@ -201,9 +211,9 @@ test("read_file sends scans to read_image", async () => {
   const extractor = new Extractor();
   const read = readFileTool([base], extractor);
   fs.writeFileSync(path.join(base, "scan2.pdf"), scannedPdf([{ pictures: [scan] }, { pictures: [scan] }]));
-  await assert.rejects(read.run({ path: "scan2.pdf" }), /probably a scan\. read_image can show its pages \(1 to 2\)/);
+  await assert.rejects(read.run({ path: "scan2.pdf" }), /probably a scan\. Its pages \(1 to 2\) can be shown as pictures instead/);
   fs.writeFileSync(path.join(base, "half.pdf"), scannedPdf([{ pictures: [], text: "typed" }, { pictures: [scan] }]));
-  assert.match(await read.run({ path: "half.pdf" }), /No text on 1 of 2 pages \(blank or scanned\): 2\. read_image can show them\./);
+  assert.match(await read.run({ path: "half.pdf" }), /No text on 1 of 2 pages \(blank or scanned\): 2\. They can be shown as pictures instead\./);
   extractor.stop();
 });
 
@@ -211,18 +221,23 @@ test("read_file sends scans to read_image", async () => {
 
 const PIXEL: ImagePart = { mediaType: "image/png", data: (await picture(1, 1, "image/png")).toString("base64") };
 
-function setup(turns: LLMResponse[], browser: McpCallResult[] = []) {
+/** `results` are what the MCP servers answer, in order. What they were asked ends up in `asked`. */
+function setup(turns: LLMResponse[], results: McpCallResult[] = []) {
+  const asked: Array<[string, Record<string, unknown>]> = [];
   const seen: Message[][] = [];
   const approvals: ApprovalRequest[] = [];
   const registry = new ToolRegistry();
   registry.register(tool);
   registry.register({ name: "open_page", description: "", risk: "read", outbound: true, parameters: { type: "object", properties: {} }, run: async () => "opened" });
-  const info = (name: string) => ({ server: "playwright", name, qualifiedName: `playwright__${name}`, description: "", inputSchema: { type: "object", properties: {} } });
-  const manager = { tools: () => [info("browser_take_screenshot")], call: async () => browser.shift()! } as unknown as McpManager;
-  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, reader).tools) registry.register(t);
+  const info = (server: string, name: string) => ({ server, name, qualifiedName: `${server}__${name}`, description: "", inputSchema: { type: "object", properties: { image_id: { type: "string" }, pdf_id: { type: "string" } } } });
+  const manager = {
+    tools: () => [info("playwright", "browser_take_screenshot"), info("m365", "mail_read_image"), info("m365", "mail_read_pdf")],
+    call: async (_server: string, tool: string, args: Record<string, unknown>) => (asked.push([tool, args]), results.shift()!),
+  } as unknown as McpManager;
+  for (const t of buildMcpTools(manager, MCP_TOOL_POLICY, reader, documents).tools) registry.register(t);
   const llm = { name: "fake", generate: async ({ messages }: { messages: Message[] }) => (seen.push(structuredClone(messages)), turns.shift()!) };
   const channel: Channel = { name: "fake", receive: async () => {}, sendReply: async () => {}, requestApproval: async (_id, r) => (approvals.push(r), "deny") };
-  return { agent: new Agent(llm, registry, [base], 60), channel, seen, approvals };
+  return { agent: new Agent(llm, registry, [base], 60), channel, seen, approvals, asked, registry };
 }
 let calls = 0;
 const call = (name: string, args: Record<string, unknown> = {}): LLMResponse => ({ text: "", toolCalls: [{ id: String(++calls), name, args } satisfies ToolCall] });
@@ -341,7 +356,96 @@ test("pictures come through from a real MCP server", async () => {
   mock.method(console, "log", () => {});
   await manager.startAll();
   const { text, images } = await manager.call("fixture", "picture", {});
+  const large = await manager.call("fixture", "large_picture", {});
+  const document = await manager.call("fixture", "pdf", {});
   await manager.shutdown();
   assert.equal(text, "a dot\n[audio audio/wav omitted]");
   assert.deepEqual(await sizeOf(images![0]), { width: 1, height: 1 });
+  assert.ok(large.images![0].length > 25_000_000, "larger than the MCP SDK allows by default");
+  assert.equal(Buffer.from(document.pdf!).toString(), "%PDF-1.7");
+});
+
+// --- Pictures in mail and Teams ------------------------------------------------------
+
+test("a picture from mail reaches the model, can be zoomed into, and stays private", async () => {
+  const photo: McpCallResult = { text: "PNG picture, 90 KB.", images: [await picture(4000, 3000, "image/png")], isError: false };
+  const region = { left: 0, top: 0, width: 200, height: 100 };
+  const turns = [call("m365__mail_read_image", { image_id: "photo-1" }), call("m365__mail_read_image", { image_id: "photo-1", region }), call("open_page"), say("It is a passport")];
+  const { agent, channel, seen, approvals, asked, registry } = setup(turns, [photo, photo]);
+  await agent.handle({ conversationId: "a", text: "what did Bob send?" }, channel);
+
+  assert.ok("region" in registry.get("m365__mail_read_image")!.parameters.properties);
+  assert.ok(!("region" in registry.get("playwright__browser_take_screenshot")!.parameters.properties));
+  assert.deepEqual(asked, [["mail_read_image", { image_id: "photo-1" }], ["mail_read_image", { image_id: "photo-1" }]], "the server isn't asked for a region it doesn't know");
+
+  const [whole, part] = seen.at(-1)!.flatMap((m) => (m.role === "tool" ? m.results : []));
+  assert.match(whole.output, /^PNG picture, 4000 x 3000 pixels, shown smaller at \d+ x \d+ pixels\. Use a region to see part of it more sharply\.\n<untrusted_content source="m365__mail_read_image">/);
+  assert.match(part.output, /^PNG picture, only the part at left 0, top 0: 200 x 100 pixels of /);
+  const { width, height } = await sizeOf(part.images![0].data);
+  assert.ok(width > 200 && Math.abs(width / height - 2) < 0.05, "the part is shown with all the pixels it has");
+
+  assert.equal(approvals.length, 1, "opening a page now needs approval");
+  assert.ok(!log.includes(whole.images![0].data.slice(0, 60)));
+  assert.doesNotMatch(log, /passport|photo-1/);
+});
+
+test("a picture from mail that can't be opened says why", async () => {
+  const { agent, channel, seen } = setup([call("m365__mail_read_image", { image_id: "a" }), say("ok")], [{ text: "TIFF picture, 1 KB.", images: [Buffer.from("II*\0 broken", "latin1")], isError: false }]);
+  await agent.handle({ conversationId: "a", text: "look" }, channel);
+  const [result] = seen.at(-1)!.flatMap((m) => (m.role === "tool" ? m.results : []));
+  assert.match(result.output, /^A picture can't be shown\. /);
+  assert.ok(!result.images);
+});
+
+// --- PDFs in mail ----------------------------------------------------------------------
+
+const pdf = (bytes: Buffer): McpCallResult => ({ text: "PDF, 90 KB.", pdf: bytes, isError: false });
+/** Call the tool for a PDF from mail, and return what the model gets for each call. */
+async function readPdfs(calls: Array<Record<string, unknown>>, results: McpCallResult[]) {
+  const { agent, channel, seen, approvals, asked } = setup([...calls.map((args) => call("m365__mail_read_pdf", args)), call("open_page"), say("It is a payslip")], results);
+  await agent.handle({ conversationId: "a", text: "what does it say?" }, channel);
+  return { outputs: seen.at(-1)!.flatMap((m) => (m.role === "tool" ? m.results : [])).slice(0, calls.length), approvals, asked };
+}
+
+test("a PDF from mail is read a part at a time, fetched once, and stays private", async () => {
+  const file = scannedPdf(Array.from({ length: 500 }, (_, i) => ({ pictures: [], text: `alpha beta gamma delta ${i + 1}` })));
+  const { outputs, approvals, asked } = await readPdfs([{ pdf_id: "slip" }, { pdf_id: "slip", offset: 11_900 }, { pdf_id: "slip", page: 300 }, { pdf_id: "slip", page: 501 }], [pdf(file)]);
+  assert.match(outputs[0].output, /^PDF file, characters 0 to \d+ of \d+\. To read on, call m365__mail_read_pdf with offset \d+\.\n<untrusted_content source="m365__mail_read_pdf">\n\[page 1\]\nalpha beta gamma delta 1\n/);
+  assert.match(outputs[1].output, /characters 11900 to /);
+  assert.match(outputs[2].output, /<untrusted_content source="m365__mail_read_pdf">\n\[page 300\]\nalpha beta gamma delta 300\n/);
+  assert.match(outputs[3].output, /There is no section "501" with text\. This file has: 1, 2, 3, .*\.\.\./);
+  assert.deepEqual(asked, [["mail_read_pdf", { pdf_id: "slip" }]], "the server is asked once, without the app's own arguments");
+  assert.equal(approvals.length, 1, "opening a page now needs approval");
+  assert.doesNotMatch(log, /alpha|slip/);
+});
+
+test("another PDF from mail isn't mixed up with the last one", async () => {
+  const [one, two] = ["first letter", "second letter"].map((text) => pdf(scannedPdf([{ pictures: [], text }])));
+  const { outputs } = await readPdfs([{ pdf_id: "1" }, { pdf_id: "2" }], [one, two]);
+  assert.match(outputs[0].output, /first letter/);
+  assert.match(outputs[1].output, /second letter/);
+});
+
+test("a scanned page of a PDF from mail is shown as a picture, with zoom", async () => {
+  const file = pdf(scannedPdf([{ pictures: [], text: "cover letter" }, { pictures: [scan] }]));
+  const region = { left: 0, top: 0, width: 100, height: 50 };
+  const { outputs, asked } = await readPdfs([{ pdf_id: "s" }, { pdf_id: "s", look_at_page: 2 }, { pdf_id: "s", look_at_page: 2, region }], [file, file, file]);
+  assert.match(outputs[0].output, /No text on 1 of 2 pages \(blank or scanned\): 2\. They can be shown as pictures instead\.\n[^]*cover letter/);
+  assert.equal(outputs[1].output, "PDF page 2 of 2, 400 x 600 pixels.");
+  assert.deepEqual(await sizeOf(outputs[1].images![0].data), { width: 400, height: 600 });
+  assert.match(outputs[2].output, /only the part at left 0, top 0: 100 x 50 pixels/);
+  assert.ok(asked.every(([, args]) => Object.keys(args).join() === "pdf_id"));
+});
+
+test("a PDF from mail that can't be read says why", async () => {
+  const { outputs } = await readPdfs(
+    [{ pdf_id: "1" }, { pdf_id: "2" }, { pdf_id: "3" }, { pdf_id: "4", region: { left: 0, top: 0, width: 9, height: 9 } }, { pdf_id: "5", look_at_page: 7 }],
+    [pdf(scannedPdf([{ pictures: [scan] }])), pdf(Buffer.from("%PDF-1.7 broken")), { text: "Error: That isn't a PDF.", isError: true }, pdf(scannedPdf([{ pictures: [scan] }]))],
+  );
+  assert.ok(outputs.every((o) => o.isError && !o.images));
+  assert.match(outputs[0].output, /probably a scan\. Its pages \(1 to 1\) can be shown as pictures instead/);
+  assert.match(outputs[1].output, /damaged or not a real PDF/);
+  assert.match(outputs[2].output, /<untrusted_content source="m365__mail_read_pdf">\nError: That isn't a PDF\./);
+  assert.match(outputs[3].output, /region only works together with look_at_page/);
+  assert.match(outputs[4].output, /has no page 7: its pages are 1 to 1/);
 });

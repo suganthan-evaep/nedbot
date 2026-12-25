@@ -26,6 +26,8 @@ export interface McpCallResult {
   text: string;
   /** Picture files, as the server sent them. */
   images?: Uint8Array[];
+  /** A PDF file, as the server sent it. */
+  pdf?: Uint8Array;
   isError: boolean;
 }
 
@@ -42,6 +44,8 @@ const PREPARE_TOOL = "prepare_action";
 
 const STARTUP_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 120_000;
+/** The SDK drops the connection on a larger message. Its default of 10 MB is too small for some photos and screenshots. */
+const MAX_MESSAGE_BYTES = 50_000_000;
 const MAX_RESTARTS = 5;
 /** A server that stayed up this long gets its restart budget back. */
 const STABLE_AFTER_MS = 60_000;
@@ -107,6 +111,7 @@ class McpServer {
       env: { ...getDefaultEnvironment(), ...this.config.env, ...(approvalKeyEnv ? { [approvalKeyEnv]: this.approvalKey } : {}) },
       cwd: PROJECT_ROOT,
       stderr: "pipe",
+      maxBufferSize: MAX_MESSAGE_BYTES,
     });
     transport.stderr?.on("data", (chunk: Buffer) => {
       this.stderrTail.push(...chunk.toString("utf8").split(/\r?\n/).filter(Boolean));
@@ -181,15 +186,16 @@ class McpServer {
       // Giving up doesn't stop the server: it can still finish the call.
       throw new OutcomeUnknownError(`MCP server "${this.config.name}" gave no answer (${err instanceof Error ? err.message : String(err)}).`);
     }
-    const parts = (result.content ?? []) as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
+    const parts = (result.content ?? []) as Array<{ type: string; text?: string; mimeType?: string; data?: string; resource?: { mimeType?: string; blob?: string } }>;
     const images = parts.filter((p) => p.type === "image").map((p) => Buffer.from(p.data ?? "", "base64"));
+    const pdf = parts.find((p) => p.resource?.mimeType === "application/pdf")?.resource?.blob;
     const text = parts
       .filter((p) => p.type !== "image")
       .map((p) => (p.type === "text" ? (p.text ?? "") : `[${p.type}${p.mimeType ? ` ${p.mimeType}` : ""} omitted]`))
       .join("\n");
     // The server says so when it couldn't find out whether the call took effect.
     if (result.isError && result._meta?.outcome === "unknown") throw new OutcomeUnknownError(text);
-    return { text, ...(images.length > 0 ? { images } : {}), isError: result.isError === true };
+    return { text, ...(images.length > 0 ? { images } : {}), ...(pdf ? { pdf: Buffer.from(pdf, "base64") } : {}), isError: result.isError === true };
   }
 
   /** Asks the server what a call would do. Nothing happens until `run`, which also proves the approval. */

@@ -26,6 +26,12 @@ export const PRIVATE_SERVERS: ReadonlySet<string> = new Set(["m365"]);
  */
 export const OUTBOUND_TOOLS: ReadonlySet<string> = new Set(["playwright__browser_navigate"]);
 
+/** Tools that return one picture file. The app adds a `region` to them, so the model can zoom in. */
+export const PICTURE_TOOLS: ReadonlySet<string> = new Set(["m365__mail_read_image", "m365__teams_read_image"]);
+
+/** Tools that return one PDF, unopened. The app reads it and adds the arguments for that (see pdf-attachments.ts). */
+export const PDF_TOOLS: ReadonlySet<string> = new Set(["m365__mail_read_pdf"]);
+
 /**
  * Outlook and Teams on the web are off limits in the browser: there, sending a message is only a
  * click, so the approval prompt couldn't show who gets it or what it says. Subdomains are included.
@@ -79,9 +85,12 @@ export const MCP_TOOL_POLICY: Record<string, McpRule> = {
   // The write and send tools exist only if they are switched on in .env.
   m365__mail_search: "read",
   m365__mail_read: "read",
+  m365__mail_read_image: "read",
+  m365__mail_read_pdf: "read",
   m365__calendar_list: "read",
   m365__teams_list_chats: "read",
   m365__teams_read_chat: "read",
+  m365__teams_read_image: "read",
   m365__mail_create_draft: "write",
   m365__mail_create_reply_draft: "write",
   m365__mail_send: "send",

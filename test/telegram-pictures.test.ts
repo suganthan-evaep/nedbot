@@ -40,7 +40,7 @@ const photo = (id: string, extra: object = {}) => ({
 });
 const file = (id: string, mime_type: string, extra: object = {}) => ({ document: { file_id: id, file_unique_id: id, mime_type, file_size: 900 }, ...extra });
 const album = (id: string, caption?: string) => photo(id, { media_group_id: "a1", ...(caption ? { caption } : {}) });
-const send = (messages: object[], options: { later?: object[]; ms?: number } = {}) => deliver(messages, { images, ms: 700, ...options });
+const send = (messages: object[], options: { later?: object[] } = {}) => deliver(messages, { images, ...options });
 
 test("a photo runs with its caption as the request, in its largest size", async () => {
   const { events, requests } = await send([photo("red", { caption: "what colour is this?" })]);
@@ -63,7 +63,7 @@ test("a picture sent as a file works too, and loses its location", async () => {
 });
 
 test("an album is one request, even if a picture comes later, and a text after it waits", async () => {
-  const { events, requests } = await send([album("red", "compare these"), { text: "next" }], { later: [album("blue")], ms: 2500 });
+  const { events, requests } = await send([album("red", "compare these"), { text: "next" }], { later: [album("blue")] });
   assert.deepEqual(events, ["request: compare these", "request: next"]);
   assert.deepEqual(await Promise.all(requests[0].images!.map((i) => colourAt(i.data, 20, 20))), ["red", "blue"]);
 });
@@ -91,7 +91,7 @@ test("a picture that can't be used is explained, runs nothing, and doesn't block
 });
 
 test("if one picture of an album fails, the request doesn't start", async () => {
-  const { events } = await send([album("red", "compare"), album("heic")], { ms: 1700 });
+  const { events } = await send([album("red", "compare"), album("heic")]);
   assert.equal(events.length, 1);
   assert.match(events[0], /^reply: I couldn't use picture 2 of 2, so I haven't started on your request\. It is a HEIC/);
 });
